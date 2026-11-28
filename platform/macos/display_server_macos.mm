@@ -299,7 +299,9 @@ void DisplayServerMacOS::_update_window_style(WindowData p_wd, DisplayServerEnum
 		[(NSWindow *)p_wd.window_object setHidesOnDeactivate:YES];
 	} else {
 		// Reset these when our window is not a borderless window that covers up the screen.
-		if (is_always_on_top_recursive(p_window) && !p_wd.fullscreen) {
+		// GODOT_NO_ACTIVATE (test runs): float above other apps' windows without taking focus. Covered, the window's
+		// Metal layer runs out of drawables and a frame blocks up to 1 s waiting for one.
+		if ((is_always_on_top_recursive(p_window) || [GodotApplication noActivate]) && !p_wd.fullscreen) {
 			[(NSWindow *)p_wd.window_object setLevel:NSFloatingWindowLevel];
 		} else {
 			[(NSWindow *)p_wd.window_object setLevel:NSNormalWindowLevel];
@@ -2678,7 +2680,9 @@ void DisplayServerMacOS::window_move_to_foreground(DisplayServerEnums::WindowID 
 	ERR_FAIL_COND(!windows.has(p_window));
 	const WindowData &wd = windows[p_window];
 
-	[[NSApplication sharedApplication] activateIgnoringOtherApps:YES];
+	if (![GodotApplication noActivate]) {
+		[[NSApplication sharedApplication] activateIgnoringOtherApps:YES];
+	}
 	if (wd.no_focus || wd.is_popup) {
 		if (wd.transient_parent != DisplayServerEnums::INVALID_WINDOW_ID) {
 			WindowData &wd_parent = windows[wd.transient_parent];

@@ -31,6 +31,7 @@
 #import "godot_window_delegate.h"
 
 #import "display_server_macos.h"
+#import "godot_application.h"
 #import "godot_button_view.h"
 #import "godot_content_view.h"
 #import "godot_window.h"
@@ -374,7 +375,7 @@
 	}
 
 	DisplayServerMacOS::WindowData &wd = ds->get_window(window_id);
-	wd.is_visible = ([wd.window_object occlusionState] & NSWindowOcclusionStateVisible) && [wd.window_object isVisible];
+	wd.is_visible = ([GodotApplication noActivate] || ([wd.window_object occlusionState] & NSWindowOcclusionStateVisible)) && [wd.window_object isVisible];
 	if ([wd.window_object isKeyWindow]) {
 		wd.focused = true;
 		ds->set_last_focused_window(window_id);
@@ -389,7 +390,9 @@
 		return;
 	}
 	DisplayServerMacOS::WindowData &wd = ds->get_window(window_id);
-	wd.is_visible = ([wd.window_object occlusionState] & NSWindowOcclusionStateVisible) && [wd.window_object isVisible];
+	// GODOT_NO_ACTIVATE (test runs): the window sits behind the frontmost app and may be covered; it keeps drawing
+	// anyway, or the frames being measured would be the main loop's sleeps instead of real frames.
+	wd.is_visible = ([GodotApplication noActivate] || ([wd.window_object occlusionState] & NSWindowOcclusionStateVisible)) && [wd.window_object isVisible];
 }
 
 @end

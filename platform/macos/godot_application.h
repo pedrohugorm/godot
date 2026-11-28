@@ -45,4 +45,7 @@ extern "C" GodotApplication *GodotApp;
 - (GodotApplication *)init;
 
 - (void)activateApplication;
+
+// GODOT_NO_ACTIVATE=1: never take focus from the frontmost app (test runs).
++ (BOOL)noActivate;
 @end

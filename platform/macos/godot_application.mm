@@ -56,7 +56,29 @@ GodotApplication *GodotApp = nil;
 	return (GodotApplicationDelegate *)self.delegate;
 }
 
++ (BOOL)noActivate {
+	static int cached = -1;
+	if (cached < 0) {
+		const char *v = getenv("GODOT_NO_ACTIVATE");
+		cached = (v != nullptr && v[0] != '\0' && v[0] != '0') ? 1 : 0;
+	}
+	return cached == 1;
+}
+
 - (void)activateApplication {
+	if ([GodotApplication noActivate]) {
+		// Register as a foreground app so the window shows and draws, without the focus steps of the hack below.
+		ProcessSerialNumber psn = { 0, kCurrentProcess };
+		(void)TransformProcessType(&psn, kProcessTransformToForegroundApplication);
+		// A background app is a candidate for App Nap (timers coalesced up to ~1 s, lower priority): opt out, so a
+		// test measuring frames behind the frontmost app is paced like a foreground one.
+		static id activity = nil;
+		if (activity == nil) {
+			activity = [[NSProcessInfo processInfo] beginActivityWithOptions:(NSActivityUserInitiatedAllowingIdleSystemSleep | NSActivityLatencyCritical)
+																	  reason:@"GODOT_NO_ACTIVATE: drawing in the background"];
+		}
+		return;
+	}
 	[NSApp activateIgnoringOtherApps:YES];
 	NSString *nsappname = [[[NSBundle mainBundle] infoDictionary] objectForKey:@"CFBundleName"];
 	const char *bundled_id = getenv("__CFBundleIdentifier");
