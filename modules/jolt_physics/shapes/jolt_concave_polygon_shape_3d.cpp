@@ -112,12 +112,33 @@ void JoltConcavePolygonShape3D::set_data(const Variant &p_data) {
 	const Variant maybe_back_face_collision = data.get("backface_collision", Variant());
 	ERR_FAIL_COND(maybe_back_face_collision.get_type() != Variant::BOOL);
 
-	faces = maybe_faces;
-	back_face_collision = maybe_back_face_collision;
+	const PackedVector3Array new_faces = maybe_faces;
+	const bool new_back_face_collision = maybe_back_face_collision;
+
+	// Starfall: a voxel meshing thread sets a new shape's faces (jolt_shape_set_data_now) while the same call, queued
+	// by PhysicsServer3DWrapMT, may run on the main thread; the (recursive) lock makes them one after the other.
+	MutexLock lock(jolt_ref_mutex);
+
+	// Starfall: the same faces again (the resource re-sends them when only its debug colour changes) keep the
+	// built shape, so it is not rebuilt on whichever thread does that.
+	if (jolt_ref != nullptr && new_faces.ptr() == faces.ptr() && new_faces.size() == faces.size() &&
+			new_back_face_collision == back_face_collision) {
+		return;
+	}
+
+	faces = new_faces;
+	back_face_collision = new_back_face_collision;
 
 	aabb = _calculate_aabb();
 
 	destroy();
+
+	// Starfall: a shape no body uses yet is built now, on the thread setting its faces (a voxel meshing thread for
+	// terrain), instead of on the main thread when it is first added to a body. Building is thread-safe here: the
+	// shape belongs to no body yet and `try_build` locks the shape.
+	if (ref_counts_by_owner.is_empty()) {
+		try_build();
+	}
 }
 
 String JoltConcavePolygonShape3D::to_string() const {
