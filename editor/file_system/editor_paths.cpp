@@ -144,7 +144,8 @@ EditorPaths::EditorPaths() {
 
 	// On macOS, look outside .app bundle, since .app bundle is read-only.
 	// Note: This will not work if Gatekeeper path randomization is active.
-	if (OS::get_singleton()->has_feature("macos") && exe_path.ends_with("MacOS") && exe_path.path_join("..").simplify_path().ends_with("Contents")) {
+	// Local double build: a `._sc_` next to the binary keeps editor_data inside the bundle.
+	if (!self_contained && OS::get_singleton()->has_feature("macos") && exe_path.ends_with("MacOS") && exe_path.path_join("..").simplify_path().ends_with("Contents")) {
 		exe_path = exe_path.path_join("../../..").simplify_path();
 		d = DirAccess::create_for_path(exe_path);
 		if (d->file_exists(exe_path + "/._sc_")) {
