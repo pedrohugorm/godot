@@ -53,6 +53,12 @@ protected:
 	JPH::ShapeRefC jolt_shape;
 	JPH::ShapeRefC previous_jolt_shape;
 
+	// starfall: the body's fixed shapes as one compound, built once and kept while only moving shapes change, so moving
+	// a door's few shapes does not rebuild a hull of thousands
+	JPH::ShapeRefC fixed_compound;
+	bool fixed_dirty = true;
+	bool keep_fixed = false;
+
 	JPH::BodyCreationSettings *jolt_settings = new JPH::BodyCreationSettings();
 
 	virtual JPH::EMotionType _get_motion_type() const = 0;
@@ -62,6 +68,7 @@ protected:
 	JPH::ShapeRefC _try_build_shape(bool p_optimize_compound);
 	JPH::ShapeRefC _try_build_single_shape();
 	JPH::ShapeRefC _try_build_compound_shape(bool p_optimize);
+	JPH::ShapeRefC _try_build_split_compound_shape(bool p_optimize);
 
 	void _enqueue_shapes_changed();
 	void _dequeue_shapes_changed();

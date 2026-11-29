@@ -67,6 +67,9 @@ class JoltShapeInstance3D {
 	JPH::ShapeRefC jolt_ref;
 	uint32_t id = next_id++;
 	bool disabled = false;
+	// starfall: its transform was set after its body was in a space (a moving part), so it stays out of the body's
+	// cached compound of fixed shapes
+	bool moving = false;
 
 public:
 	JoltShapeInstance3D() = default;
@@ -94,6 +97,9 @@ public:
 
 	void enable() { disabled = false; }
 	void disable() { disabled = true; }
+
+	bool is_moving() const { return moving; }
+	void set_moving() { moving = true; }
 
 	bool try_build();
 };

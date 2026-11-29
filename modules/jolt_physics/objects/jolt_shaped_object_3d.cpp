@@ -35,6 +35,8 @@
 #include "../shapes/jolt_shape_3d.h"
 #include "../spaces/jolt_space_3d.h"
 
+#include "core/config/project_settings.h"
+
 #include <Jolt/Physics/Collision/Shape/EmptyShape.h>
 #include <Jolt/Physics/Collision/Shape/MutableCompoundShape.h>
 #include <Jolt/Physics/Collision/Shape/StaticCompoundShape.h>
@@ -57,7 +59,15 @@ JPH::ShapeRefC JoltShapedObject3D::_try_build_shape(bool p_optimize_compound) {
 		return nullptr;
 	}
 
-	JPH::ShapeRefC result = built_shapes == 1 ? _try_build_single_shape() : _try_build_compound_shape(p_optimize_compound);
+	JPH::ShapeRefC result = nullptr;
+	if (built_shapes == 1) {
+		result = _try_build_single_shape();
+	} else {
+		result = _try_build_split_compound_shape(p_optimize_compound);
+		if (result == nullptr) {
+			result = _try_build_compound_shape(p_optimize_compound);
+		}
+	}
 	if (unlikely(result == nullptr)) {
 		return nullptr;
 	}
@@ -140,6 +150,80 @@ JPH::ShapeRefC JoltShapedObject3D::_try_build_compound_shape(bool p_optimize) {
 	return shape_result.Get();
 }
 
+// starfall: a body with moving shapes (transforms set while it is in a space) and fixed ones is a compound of the fixed
+// ones' compound, built once and kept while only moving shapes change, and the moving shapes themselves. Each leaf keeps
+// its instance id as user data, which Jolt reads through the nested compound, so hits report the same shape index.
+// Returns null when the body has no moving shape (or fewer than two fixed ones), or the split is turned off
+// (physics/jolt_physics_3d/simulation/keep_fixed_shapes), and the caller builds the stock flat compound.
+JPH::ShapeRefC JoltShapedObject3D::_try_build_split_compound_shape(bool p_optimize) {
+	if (!(bool)ProjectSettings::get_singleton()->get_setting("physics/jolt_physics_3d/simulation/keep_fixed_shapes", true)) {
+		fixed_compound = nullptr;
+		return nullptr;
+	}
+
+	int moving_count = 0;
+	int fixed_count = 0;
+	for (const JoltShapeInstance3D &sub_shape : shapes) {
+		if (!sub_shape.is_enabled() || !sub_shape.is_built()) {
+			continue;
+		}
+		if (sub_shape.is_moving()) {
+			moving_count += 1;
+		} else {
+			fixed_count += 1;
+		}
+	}
+
+	if (moving_count == 0 || fixed_count < 2) {
+		fixed_compound = nullptr;
+		return nullptr;
+	}
+
+	auto add_sub_shape = [this](JPH::CompoundShapeSettings &p_settings, int p_shape_index) {
+		const JoltShapeInstance3D &sub_shape = shapes[p_shape_index];
+		JPH::ShapeRefC jolt_sub_shape = sub_shape.get_jolt_ref();
+		Vector3 sub_shape_scale = sub_shape.get_scale();
+		const Transform3D sub_shape_transform = sub_shape.get_transform_unscaled();
+		if (sub_shape_scale != Vector3(1, 1, 1)) {
+			JOLT_ENSURE_SCALE_VALID(jolt_sub_shape, sub_shape_scale, vformat("Failed to correctly scale shape at index %d for body '%s'.", p_shape_index, to_string()));
+			jolt_sub_shape = JoltShape3D::with_scale(jolt_sub_shape, sub_shape_scale);
+		}
+		p_settings.AddShape(to_jolt(sub_shape_transform.origin), to_jolt(sub_shape_transform.basis), jolt_sub_shape);
+	};
+
+	if (fixed_dirty || fixed_compound == nullptr) {
+		JPH::StaticCompoundShapeSettings fixed_settings;
+		fixed_settings.mSubShapes.reserve((size_t)fixed_count);
+		for (int shape_index = 0; shape_index < (int)shapes.size(); ++shape_index) {
+			const JoltShapeInstance3D &sub_shape = shapes[shape_index];
+			if (sub_shape.is_enabled() && sub_shape.is_built() && !sub_shape.is_moving()) {
+				add_sub_shape(fixed_settings, shape_index);
+			}
+		}
+		const JPH::ShapeSettings::ShapeResult fixed_result = fixed_settings.Create(space->get_temp_allocator());
+		ERR_FAIL_COND_V_MSG(fixed_result.HasError(), nullptr, vformat("Failed to create the fixed compound shape for body '%s'. It returned the following error: '%s'.", to_string(), to_godot(fixed_result.GetError())));
+		fixed_compound = fixed_result.Get();
+		fixed_dirty = false;
+	}
+
+	JPH::StaticCompoundShapeSettings static_compound_shape_settings;
+	JPH::MutableCompoundShapeSettings mutable_compound_shape_settings;
+	JPH::CompoundShapeSettings *compound_shape_settings = p_optimize ? static_cast<JPH::CompoundShapeSettings *>(&static_compound_shape_settings) : static_cast<JPH::CompoundShapeSettings *>(&mutable_compound_shape_settings);
+	compound_shape_settings->mSubShapes.reserve((size_t)moving_count + 1);
+	compound_shape_settings->AddShape(JPH::Vec3::sZero(), JPH::Quat::sIdentity(), fixed_compound);
+	for (int shape_index = 0; shape_index < (int)shapes.size(); ++shape_index) {
+		const JoltShapeInstance3D &sub_shape = shapes[shape_index];
+		if (sub_shape.is_enabled() && sub_shape.is_built() && sub_shape.is_moving()) {
+			add_sub_shape(*compound_shape_settings, shape_index);
+		}
+	}
+
+	const JPH::ShapeSettings::ShapeResult shape_result = p_optimize ? static_compound_shape_settings.Create(space->get_temp_allocator()) : mutable_compound_shape_settings.Create();
+	ERR_FAIL_COND_V_MSG(shape_result.HasError(), nullptr, vformat("Failed to create compound shape for body '%s'. It returned the following error: '%s'.", to_string(), to_godot(shape_result.GetError())));
+
+	return shape_result.Get();
+}
+
 void JoltShapedObject3D::_enqueue_shapes_changed() {
 	if (space != nullptr) {
 		space->enqueue_shapes_changed(&shapes_changed_element);
@@ -165,6 +249,9 @@ void JoltShapedObject3D::_dequeue_needs_optimization() {
 }
 
 void JoltShapedObject3D::_shapes_changed() {
+	if (!keep_fixed) {
+		fixed_dirty = true;
+	}
 	commit_shapes(false);
 }
 
@@ -425,7 +512,20 @@ void JoltShapedObject3D::set_shape_transform(int p_index, Transform3D p_transfor
 	shape.set_transform(p_transform);
 	shape.set_scale(new_scale);
 
+	// starfall: a shape moved while its body is in a space is a moving one from then on. Moving one that already was
+	// keeps the fixed shapes' compound (see _try_build_split_compound_shape), and is committed once before the next
+	// step with every other moved that tick, by the pass that optimizes compounds, instead of once a shape.
+	const bool was_moving = shape.is_moving();
+	if (in_space()) {
+		shape.set_moving();
+	}
+	if (was_moving && in_space() && fixed_compound != nullptr && (bool)ProjectSettings::get_singleton()->get_setting("physics/jolt_physics_3d/simulation/keep_fixed_shapes", true)) {
+		_enqueue_needs_optimization();
+		return;
+	}
+	keep_fixed = was_moving;
 	_shapes_changed();
+	keep_fixed = false;
 }
 
 Vector3 JoltShapedObject3D::get_shape_scale(int p_index) const {
