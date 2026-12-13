@@ -370,7 +370,7 @@ void RaycastOcclusionCull::Scenario::_transform_vertices_thread(uint32_t p_threa
 void RaycastOcclusionCull::Scenario::_transform_vertices_range(const Vector3 *p_read, float *p_write, const Transform3D &p_xform, int p_from, int p_to) {
 	float *floats_w = p_write + 3 * p_from;
 	for (int i = p_from; i < p_to; i++) {
-		const Vector3 p = p_xform.xform(p_read[i]);
+		const Vector3 p = p_xform.xform(p_read[i]) - origin;
 		floats_w[0] = p.x;
 		floats_w[1] = p.y;
 		floats_w[2] = p.z;
@@ -402,7 +402,7 @@ void RaycastOcclusionCull::Scenario::_commit_scene(void *p_ud) {
 	scenario->commit_done = true;
 }
 
-void RaycastOcclusionCull::Scenario::update() {
+void RaycastOcclusionCull::Scenario::update(const Vector3 &p_camera_pos) {
 	ERR_FAIL_NULL(singleton);
 
 	if (commit_thread == nullptr) {
@@ -413,17 +413,31 @@ void RaycastOcclusionCull::Scenario::update() {
 		if (commit_done) {
 			commit_thread->wait_to_finish();
 			current_scene_idx = 1 - current_scene_idx;
+			origin_moved = false;
 		} else {
 			return;
 		}
 	}
 
-	if (!dirty && removed_instances.is_empty() && dirty_instances_array.is_empty()) {
+	const bool move_origin = !instances.is_empty() && origin.distance_squared_to(p_camera_pos) > ORIGIN_REACH * ORIGIN_REACH;
+	if (!move_origin && !dirty && removed_instances.is_empty() && dirty_instances_array.is_empty()) {
 		return;
 	}
 
 	for (const RID &scenario : removed_instances) {
 		instances.erase(scenario);
+	}
+
+	if (move_origin) {
+		// The scene in use shares the vertices written below: it is not asked again until the new one is there.
+		origin = p_camera_pos;
+		origin_moved = true;
+		for (const KeyValue<RID, OccluderInstance> &E : instances) {
+			if (!dirty_instances.has(E.key)) {
+				dirty_instances.insert(E.key);
+				dirty_instances_array.push_back(E.key);
+			}
+		}
 	}
 
 	if (dirty_instances_array.size() / WorkerThreadPool::get_singleton()->get_thread_count() > 128) {
@@ -493,7 +507,7 @@ void RaycastOcclusionCull::Scenario::raycast(CameraRayTile *r_rays, const uint32
 		return; // Embree is initialized on demand when there is some scenario with occluders in it.
 	}
 
-	if (ebr_scene[current_scene_idx] == nullptr) {
+	if (ebr_scene[current_scene_idx] == nullptr || origin_moved) {
 		return;
 	}
 
@@ -605,14 +619,18 @@ void RaycastOcclusionCull::buffer_update(RID p_buffer, const Transform3D &p_cam_
 	}
 
 	Scenario &scenario = scenarios[buffer.scenario_rid];
-	scenario.update();
+	scenario.update(p_cam_transform.origin);
+
+	// The rays start where the occluders are measured from.
+	Transform3D cam_transform = p_cam_transform;
+	cam_transform.origin -= scenario.origin;
 
 	Rect2 vp_rect = _get_viewport_rect(p_cam_projection);
 	Vector2 bottom_left = vp_rect.position;
 	bottom_left += _get_jitter(vp_rect, buffer.get_occlusion_buffer_size());
 	Vector3 near_bottom_left = Vector3(bottom_left.x, bottom_left.y, -p_cam_projection.get_z_near());
 
-	buffer.update_camera_rays(p_cam_transform, near_bottom_left, vp_rect.get_size(), p_cam_projection.get_z_far(), p_cam_orthogonal);
+	buffer.update_camera_rays(cam_transform, near_bottom_left, vp_rect.get_size(), p_cam_projection.get_z_far(), p_cam_orthogonal);
 
 	scenario.raycast(buffer.camera_rays, buffer.camera_ray_masks.ptr(), buffer.camera_rays_tile_count);
 	buffer.sort_rays(-p_cam_transform.basis.get_column(2), p_cam_orthogonal);

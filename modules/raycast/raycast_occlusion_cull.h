@@ -133,6 +133,12 @@ private:
 		RTCScene ebr_scene[2] = { nullptr, nullptr };
 		int current_scene_idx = 0;
 
+		// Embree works in floats: the occluders are kept relative to a point near the camera, moved when the camera is
+		// far from it. Until they are built again around the new one, nothing is hidden.
+		static constexpr real_t ORIGIN_REACH = 4096.0;
+		Vector3 origin;
+		bool origin_moved = false;
+
 		HashMap<RID, OccluderInstance> instances;
 		HashSet<RID> dirty_instances; // To avoid duplicates
 		LocalVector<RID> dirty_instances_array; // To iterate and split into threads
@@ -144,7 +150,7 @@ private:
 		void _transform_vertices_range(const Vector3 *p_read, float *p_write, const Transform3D &p_xform, int p_from, int p_to);
 		static void _commit_scene(void *p_ud);
 		void free();
-		void update();
+		void update(const Vector3 &p_camera_pos);
 
 		void _raycast(uint32_t p_thread, const RaycastThreadData *p_raycast_data) const;
 		void raycast(CameraRayTile *r_rays, const uint32_t *p_valid_masks, uint32_t p_tile_count) const;
