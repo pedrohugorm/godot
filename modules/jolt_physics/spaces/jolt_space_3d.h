@@ -73,6 +73,7 @@ class JoltSpace3D {
 	JoltContactListener3D *contact_listener = nullptr;
 	JoltBodyActivationListener3D *body_activation_listener = nullptr;
 	JPH::PhysicsSystem *physics_system = nullptr;
+	JPH::SimShapeFilter *outer_shape_filter = nullptr; // starfall: jolt_outer_shapes.h
 	JoltPhysicsDirectSpaceState3D *direct_state = nullptr;
 	JoltArea3D *default_area = nullptr;
 

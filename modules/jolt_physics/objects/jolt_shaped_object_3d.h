@@ -59,6 +59,12 @@ protected:
 	bool fixed_dirty = true;
 	bool keep_fixed = false;
 
+	// starfall: shapes from this index on are the body's outer hull (spaces/jolt_outer_shapes.h), kept as one compound
+	// like the fixed ones; -1: none
+	JPH::ShapeRefC outer_compound;
+	int outer_from = -1;
+	bool inside_others = false;
+
 	JPH::BodyCreationSettings *jolt_settings = new JPH::BodyCreationSettings();
 
 	virtual JPH::EMotionType _get_motion_type() const = 0;
@@ -69,6 +75,8 @@ protected:
 	JPH::ShapeRefC _try_build_single_shape();
 	JPH::ShapeRefC _try_build_compound_shape(bool p_optimize);
 	JPH::ShapeRefC _try_build_split_compound_shape(bool p_optimize);
+	JPH::ShapeRefC _try_build_outer_compound_shape();
+	JPH::ShapeRefC _build_tagged_compound(const LocalVector<int> &p_indices, uint64_t p_tag);
 
 	void _enqueue_shapes_changed();
 	void _dequeue_shapes_changed();
@@ -136,4 +144,8 @@ public:
 
 	bool is_shape_disabled(int p_index) const;
 	void set_shape_disabled(int p_index, bool p_disabled);
+
+	void set_outer_from(int p_index);
+	bool goes_inside() const { return inside_others; }
+	void set_goes_inside(bool p_inside) { inside_others = p_inside; }
 };

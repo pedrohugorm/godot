@@ -647,6 +647,20 @@ void JoltPhysicsServer3D::body_set_shape_disabled(RID p_body, int p_shape_idx, b
 	body->set_shape_disabled(p_shape_idx, p_disabled);
 }
 
+void JoltPhysicsServer3D::body_set_outer_from(RID p_body, int p_shape_idx) {
+	JoltBody3D *body = body_owner.get_or_null(p_body);
+	ERR_FAIL_NULL(body);
+
+	body->set_outer_from(p_shape_idx);
+}
+
+void JoltPhysicsServer3D::body_set_goes_inside(RID p_body, bool p_inside) {
+	JoltBody3D *body = body_owner.get_or_null(p_body);
+	ERR_FAIL_NULL(body);
+
+	body->set_goes_inside(p_inside);
+}
+
 void JoltPhysicsServer3D::body_attach_object_instance_id(RID p_body, ObjectID p_id) {
 	if (JoltBody3D *body = body_owner.get_or_null(p_body)) {
 		body->set_instance_id(p_id);

@@ -36,6 +36,7 @@
 #include "../shapes/jolt_custom_ray_shape.h"
 #include "../shapes/jolt_custom_shape_type.h"
 #include "jolt_broad_phase_layer.h"
+#include "jolt_outer_shapes.h"
 #include "jolt_space_3d.h"
 
 JoltMotionFilter3D::JoltMotionFilter3D(const JoltBody3D &p_body, const HashSet<RID> &p_excluded_bodies, const HashSet<ObjectID> &p_excluded_objects, bool p_collide_separation_ray) :
@@ -97,6 +98,11 @@ bool JoltMotionFilter3D::ShouldCollide(const JPH::Shape *p_jolt_shape, const JPH
 }
 
 bool JoltMotionFilter3D::ShouldCollide(const JPH::Shape *p_jolt_shape_self, const JPH::SubShapeID &p_jolt_shape_id_self, const JPH::Shape *p_jolt_shape_other, const JPH::SubShapeID &p_jolt_shape_id_other) const {
+	// starfall: a moving character meets a ship's detail, never its outer hull
+	if (JoltShapeTag::has(p_jolt_shape_other, JoltShapeTag::OUTER)) {
+		return false;
+	}
+
 	if (collide_separation_ray) {
 		return true;
 	}

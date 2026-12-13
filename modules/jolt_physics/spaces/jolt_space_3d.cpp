@@ -40,6 +40,7 @@
 #include "jolt_body_activation_listener_3d.h"
 #include "jolt_contact_listener_3d.h"
 #include "jolt_layers.h"
+#include "jolt_outer_shapes.h"
 #include "jolt_physics_direct_space_state_3d.h"
 
 #include "core/io/file_access.h"
@@ -139,6 +140,9 @@ JoltSpace3D::JoltSpace3D(JPH::JobSystem *p_job_system, JPH::TempAllocator *p_tem
 	physics_system->SetContactListener(contact_listener);
 	physics_system->SetSoftBodyContactListener(contact_listener);
 
+	outer_shape_filter = new JoltOuterSimShapeFilter();
+	physics_system->SetSimShapeFilter(outer_shape_filter);
+
 	physics_system->SetSimCollideBodyVsBody([](const JPH::Body &p_body1, const JPH::Body &p_body2, JPH::Mat44Arg p_transform_com1, JPH::Mat44Arg p_transform_com2, JPH::CollideShapeSettings &p_collide_shape_settings, JPH::CollideShapeCollector &p_collector, const JPH::ShapeFilter &p_shape_filter) {
 		if (p_body1.IsSensor() || p_body2.IsSensor()) {
 			JPH::CollideShapeSettings new_collide_shape_settings = p_collide_shape_settings;
@@ -169,6 +173,11 @@ JoltSpace3D::~JoltSpace3D() {
 	if (physics_system != nullptr) {
 		delete physics_system;
 		physics_system = nullptr;
+	}
+
+	if (outer_shape_filter != nullptr) {
+		delete outer_shape_filter;
+		outer_shape_filter = nullptr;
 	}
 
 	if (body_activation_listener != nullptr) {

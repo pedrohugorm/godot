@@ -224,6 +224,10 @@ public:
 
 	virtual void body_set_shape_disabled(RID p_body, int p_shape_idx, bool p_disabled) override;
 
+	// starfall: see spaces/jolt_outer_shapes.h
+	void body_set_outer_from(RID p_body, int p_shape_idx);
+	void body_set_goes_inside(RID p_body, bool p_inside);
+
 	virtual int body_get_shape_count(RID p_body) const override;
 
 	virtual void body_remove_shape(RID p_body, int p_shape_idx) override;

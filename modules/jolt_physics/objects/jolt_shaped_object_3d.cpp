@@ -33,6 +33,7 @@
 #include "../misc/jolt_math_funcs.h"
 #include "../misc/jolt_type_conversions.h"
 #include "../shapes/jolt_shape_3d.h"
+#include "../spaces/jolt_outer_shapes.h"
 #include "../spaces/jolt_space_3d.h"
 
 #include "core/config/project_settings.h"
@@ -62,6 +63,8 @@ JPH::ShapeRefC JoltShapedObject3D::_try_build_shape(bool p_optimize_compound) {
 	JPH::ShapeRefC result = nullptr;
 	if (built_shapes == 1) {
 		result = _try_build_single_shape();
+	} else if (outer_from >= 0 && outer_from < (int)shapes.size()) {
+		result = _try_build_outer_compound_shape();
 	} else {
 		result = _try_build_split_compound_shape(p_optimize_compound);
 		if (result == nullptr) {
@@ -222,6 +225,92 @@ JPH::ShapeRefC JoltShapedObject3D::_try_build_split_compound_shape(bool p_optimi
 	ERR_FAIL_COND_V_MSG(shape_result.HasError(), nullptr, vformat("Failed to create compound shape for body '%s'. It returned the following error: '%s'.", to_string(), to_godot(shape_result.GetError())));
 
 	return shape_result.Get();
+}
+
+// starfall: the shapes at these indices as one compound with this tag as its user data (spaces/jolt_outer_shapes.h). One
+// shape alone is made mutable, because Jolt's static compound of one is that shape itself and would lose the tag.
+JPH::ShapeRefC JoltShapedObject3D::_build_tagged_compound(const LocalVector<int> &p_indices, uint64_t p_tag) {
+	if (p_indices.is_empty()) {
+		return nullptr;
+	}
+
+	JPH::StaticCompoundShapeSettings static_settings;
+	JPH::MutableCompoundShapeSettings mutable_settings;
+	const bool is_static = p_indices.size() > 1;
+	JPH::CompoundShapeSettings *settings = is_static ? static_cast<JPH::CompoundShapeSettings *>(&static_settings) : static_cast<JPH::CompoundShapeSettings *>(&mutable_settings);
+	settings->mSubShapes.reserve((size_t)p_indices.size());
+
+	for (const int shape_index : p_indices) {
+		const JoltShapeInstance3D &sub_shape = shapes[shape_index];
+		JPH::ShapeRefC jolt_sub_shape = sub_shape.get_jolt_ref();
+		Vector3 sub_shape_scale = sub_shape.get_scale();
+		const Transform3D sub_shape_transform = sub_shape.get_transform_unscaled();
+		if (sub_shape_scale != Vector3(1, 1, 1)) {
+			JOLT_ENSURE_SCALE_VALID(jolt_sub_shape, sub_shape_scale, vformat("Failed to correctly scale shape at index %d for body '%s'.", shape_index, to_string()));
+			jolt_sub_shape = JoltShape3D::with_scale(jolt_sub_shape, sub_shape_scale);
+		}
+		settings->AddShape(to_jolt(sub_shape_transform.origin), to_jolt(sub_shape_transform.basis), jolt_sub_shape);
+	}
+
+	const JPH::ShapeSettings::ShapeResult result = is_static ? static_settings.Create(space->get_temp_allocator()) : mutable_settings.Create();
+	ERR_FAIL_COND_V_MSG(result.HasError(), nullptr, vformat("Failed to create a compound shape for body '%s'. It returned the following error: '%s'.", to_string(), to_godot(result.GetError())));
+
+	result.Get()->SetUserData(p_tag);
+	return result.Get();
+}
+
+// starfall: a body with an outer hull is up to four tagged compounds: its fixed detail and its fixed outer hull, both
+// kept while only moving shapes change, and the moving shapes (a ramp, a landing leg) of each.
+JPH::ShapeRefC JoltShapedObject3D::_try_build_outer_compound_shape() {
+	LocalVector<int> fixed;
+	LocalVector<int> moving;
+	LocalVector<int> outer;
+	LocalVector<int> outer_moving;
+	for (int shape_index = 0; shape_index < (int)shapes.size(); ++shape_index) {
+		const JoltShapeInstance3D &sub_shape = shapes[shape_index];
+		if (!sub_shape.is_enabled() || !sub_shape.is_built()) {
+			continue;
+		}
+		if (shape_index >= outer_from) {
+			(sub_shape.is_moving() ? outer_moving : outer).push_back(shape_index);
+		} else if (sub_shape.is_moving()) {
+			moving.push_back(shape_index);
+		} else {
+			fixed.push_back(shape_index);
+		}
+	}
+
+	if (fixed_dirty || fixed_compound == nullptr) {
+		fixed_compound = _build_tagged_compound(fixed, JoltShapeTag::DETAIL);
+		outer_compound = _build_tagged_compound(outer, JoltShapeTag::OUTER);
+		fixed_dirty = false;
+	}
+	const JPH::ShapeRefC moving_compound = _build_tagged_compound(moving, JoltShapeTag::DETAIL);
+	const JPH::ShapeRefC outer_moving_compound = _build_tagged_compound(outer_moving, JoltShapeTag::OUTER);
+
+	JPH::MutableCompoundShapeSettings settings;
+	for (const JPH::ShapeRefC &part : { fixed_compound, outer_compound, moving_compound, outer_moving_compound }) {
+		if (part != nullptr) {
+			settings.AddShape(JPH::Vec3::sZero(), JPH::Quat::sIdentity(), part);
+		}
+	}
+
+	const JPH::ShapeSettings::ShapeResult result = settings.Create();
+	ERR_FAIL_COND_V_MSG(result.HasError(), nullptr, vformat("Failed to create compound shape for body '%s'. It returned the following error: '%s'.", to_string(), to_godot(result.GetError())));
+
+	return result.Get();
+}
+
+void JoltShapedObject3D::set_outer_from(int p_index) {
+	if (outer_from == p_index) {
+		return;
+	}
+
+	outer_from = p_index;
+	outer_compound = nullptr;
+	fixed_compound = nullptr;
+
+	_shapes_changed();
 }
 
 void JoltShapedObject3D::_enqueue_shapes_changed() {
