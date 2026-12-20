@@ -79,8 +79,10 @@ layout(location = 13) in vec4 previous_normal_attrib;
 
 // Cluster pull (a cluster multimesh, RS::multimesh_set_cluster_draw): its corners are read from its own buffer by the
 // index, not fetched as attributes. The index is (slot << 8) | corner; the slot's vec4 at the table (the draw's
-// multimesh offset) holds (instance, first vec4 of the cluster's corners); a corner is 3 vec4: position and its
-// normal (octahedral, snorm16 x2), then uv, colour (unorm8 x4) and one spare, then custom0.
+// multimesh offset) holds (instance, first vec4 of the cluster's corners, first vec4 of its mesh's palette, the rest
+// the cut's). A corner is one vec4: its position, and in w its normal (octahedral, 10 bits an axis, in the low 20
+// bits) and its palette entry (the high 12). A palette entry is one vec4: uv, colour (unorm8 x4) and one spare.
+// CUSTOM0 reads zero.
 uint cluster_pull_instance = 0u;
 #if defined(COLOR_USED)
 vec4 color_in;
@@ -793,7 +795,8 @@ void _unpack_cluster_corner(vec4 p_corner,
 		out vec3 r_vertex) {
 	r_vertex = p_corner.xyz;
 #if defined(NORMAL_USED) || defined(TANGENT_USED)
-	vec3 n = oct_to_vec3(unpackSnorm2x16(floatBitsToUint(p_corner.w)));
+	uint packed_normal = floatBitsToUint(p_corner.w);
+	vec3 n = oct_to_vec3(vec2(float(packed_normal & 1023u), float((packed_normal >> 10u) & 1023u)) * (2.0 / 1023.0) - 1.0);
 #ifdef NORMAL_USED
 	r_normal = n;
 #endif
@@ -827,9 +830,8 @@ void main() {
 		uint pull_index = uint(gl_VertexIndex);
 		uvec4 slot = floatBitsToUint(transforms.data[multimesh_current_offset + (pull_index >> 8u)]);
 		cluster_pull_instance = slot.x;
-		uint corner = slot.y + (pull_index & 255u) * 3u;
-		cluster_corner = transforms.data[corner];
-		vec4 more = transforms.data[corner + 1u];
+		cluster_corner = transforms.data[slot.y + (pull_index & 255u)];
+		vec4 more = transforms.data[slot.z + (floatBitsToUint(cluster_corner.w) >> 20u)];
 #if defined(COLOR_USED)
 		color_in = unpackUnorm4x8(floatBitsToUint(more.z));
 #endif
@@ -837,7 +839,7 @@ void main() {
 		uv_in = more.xy;
 #endif
 #if defined(CUSTOM0_USED)
-		custom0_in = transforms.data[corner + 2u];
+		custom0_in = vec4(0.0);
 #endif
 		multimesh_current_offset = 0u;
 		multimesh_previous_offset = 0u;
