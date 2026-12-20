@@ -2332,26 +2332,104 @@ void RenderingDeviceDriverMetal::command_trace_rays(CommandBufferID p_cmd_buffer
 
 // ----- TIMESTAMP -----
 
+// Starfall: timestamps sampled by counter sample buffers at encoder boundaries (Apple GPUs sample only there), so the
+// profiler and viewport_get_measured_render_time_gpu read real GPU times on Metal instead of zeros.
+
 RDD::QueryPoolID RenderingDeviceDriverMetal::timestamp_query_pool_create(uint32_t p_query_count) {
-	return QueryPoolID(1);
+	TimestampPool *pool = memnew(TimestampPool);
+	pool->count = p_query_count;
+	if (!_timestamp_checked) {
+		_timestamp_checked = true;
+		if (device->supportsCounterSampling(MTL::CounterSamplingPointAtStageBoundary)) {
+			NS::Array *sets = device->counterSets();
+			for (NS::UInteger i = 0; sets != nullptr && i < sets->count(); i++) {
+				MTL::CounterSet *set = sets->object<MTL::CounterSet>(i);
+				if (set->name()->isEqualToString(MTL::CommonCounterSetTimestamp)) {
+					_timestamp_set = set;
+					break;
+				}
+			}
+		}
+		if (_timestamp_set != nullptr) {
+			_timestamp_set->retain();
+			device->sampleTimestamps(&_calib_cpu, &_calib_gpu);
+		} else {
+			print_verbose("Metal: no timestamp counters at stage boundaries; GPU times read zero.");
+		}
+	}
+	if (_timestamp_set != nullptr && p_query_count > 0) {
+		NS::SharedPtr<MTL::CounterSampleBufferDescriptor> desc = NS::TransferPtr(MTL::CounterSampleBufferDescriptor::alloc()->init());
+		desc->setCounterSet(_timestamp_set);
+		desc->setSampleCount(p_query_count);
+		desc->setStorageMode(MTL::StorageModeShared);
+		NS::Error *error = nullptr;
+		pool->buffer = device->newCounterSampleBuffer(desc.get(), &error);
+		if (pool->buffer == nullptr) {
+			print_verbose(vformat("Metal: counter sample buffer of %d not made: %s", p_query_count,
+					error ? String(error->localizedDescription()->utf8String()) : String("?")));
+		}
+	}
+	return QueryPoolID(pool);
 }
 
 void RenderingDeviceDriverMetal::timestamp_query_pool_free(QueryPoolID p_pool_id) {
+	TimestampPool *pool = (TimestampPool *)p_pool_id.id;
+	if (pool == nullptr) {
+		return;
+	}
+	if (pool->buffer != nullptr) {
+		pool->buffer->release();
+	}
+	memdelete(pool);
+}
+
+void RenderingDeviceDriverMetal::_calibrate_timestamps() {
+	// CPU nanoseconds per GPU tick over at least half a second, as MoltenVK's updateTimestampPeriod (1 on Apple GPUs;
+	// sampleTimestamps gives the CPU's in nanoseconds)
+	MTL::Timestamp cpu = 0, gpu = 0;
+	device->sampleTimestamps(&cpu, &gpu);
+	double cpu_ns = double(cpu - _calib_cpu);
+	if (cpu_ns < 5e8 || gpu <= _calib_gpu) {
+		return;
+	}
+	_timestamp_period = cpu_ns / double(gpu - _calib_gpu);
+	_calib_cpu = cpu;
+	_calib_gpu = gpu;
 }
 
 void RenderingDeviceDriverMetal::timestamp_query_pool_get_results(QueryPoolID p_pool_id, uint32_t p_query_count, uint64_t *r_results) {
-	// Metal doesn't support timestamp queries, so we just clear the buffer.
+	TimestampPool *pool = (TimestampPool *)p_pool_id.id;
 	bzero(r_results, p_query_count * sizeof(uint64_t));
+	if (pool == nullptr || pool->buffer == nullptr || p_query_count == 0) {
+		return;
+	}
+	_calibrate_timestamps();
+	NS::AutoreleasePool *ar = NS::AutoreleasePool::alloc()->init();
+	NS::Data *data = pool->buffer->resolveCounterRange(NS::Range::Make(0, MIN(p_query_count, pool->count)));
+	if (data != nullptr) {
+		const MTL::CounterResultTimestamp *ts = (const MTL::CounterResultTimestamp *)data->mutableBytes();
+		uint32_t n = MIN((uint32_t)(data->length() / sizeof(MTL::CounterResultTimestamp)), p_query_count);
+		for (uint32_t i = 0; i < n; i++) {
+			r_results[i] = ts[i].timestamp == MTL::CounterErrorValue ? 0 : ts[i].timestamp;
+		}
+	}
+	ar->release();
 }
 
 uint64_t RenderingDeviceDriverMetal::timestamp_query_result_to_time(uint64_t p_result) {
-	return p_result;
+	return uint64_t(double(p_result) * _timestamp_period);
 }
 
 void RenderingDeviceDriverMetal::command_timestamp_query_pool_reset(CommandBufferID p_cmd_buffer, QueryPoolID p_pool_id, uint32_t p_query_count) {
 }
 
 void RenderingDeviceDriverMetal::command_timestamp_write(CommandBufferID p_cmd_buffer, QueryPoolID p_pool_id, uint32_t p_index) {
+	TimestampPool *pool = (TimestampPool *)p_pool_id.id;
+	if (pool == nullptr || pool->buffer == nullptr || p_index >= pool->count) {
+		return;
+	}
+	MDCommandBufferBase *cb = (MDCommandBufferBase *)(p_cmd_buffer.id);
+	cb->sample_timestamp(pool->buffer, p_index);
 }
 
 #pragma mark - Labels

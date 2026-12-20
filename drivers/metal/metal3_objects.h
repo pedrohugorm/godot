@@ -299,6 +299,8 @@ private:
 
 	MTL::CommandQueue *queue = nullptr;
 	NS::SharedPtr<MTL::CommandBuffer> commandBuffer;
+	/// What a timestamp's encoder writes, so it is not an empty one the GPU drops with its sample.
+	NS::SharedPtr<MTL::Buffer> _timestamp_fill;
 	bool state_begin = false;
 
 	MTL::CommandBuffer *command_buffer();
@@ -505,6 +507,7 @@ public:
 	void begin() override;
 	void commit() override;
 	void end() override;
+	void sample_timestamp(MTL::CounterSampleBuffer *p_buffer, uint32_t p_index) override;
 
 	void bind_pipeline(RDD::PipelineID p_pipeline) override;
 

@@ -112,6 +112,23 @@ void MDCommandBuffer::end() {
 	}
 }
 
+void MDCommandBuffer::sample_timestamp(MTL::CounterSampleBuffer *p_buffer, uint32_t p_index) {
+	// Apple GPUs sample only at stage boundaries: an encoder of its own, sampled where it starts, after whatever
+	// pass is open is ended (the render graph writes timestamps between passes).
+	end();
+	NS::SharedPtr<MTL::BlitPassDescriptor> desc = NS::TransferPtr(MTL::BlitPassDescriptor::alloc()->init());
+	MTL::BlitPassSampleBufferAttachmentDescriptor *att = desc->sampleBufferAttachments()->object(0);
+	att->setSampleBuffer(p_buffer);
+	att->setStartOfEncoderSampleIndex(p_index);
+	att->setEndOfEncoderSampleIndex(MTL::CounterDontSample);
+	if (_timestamp_fill.get() == nullptr) {
+		_timestamp_fill = NS::TransferPtr(queue->device()->newBuffer(4, MTL::ResourceStorageModePrivate));
+	}
+	MTL::BlitCommandEncoder *enc = command_buffer()->blitCommandEncoder(desc.get());
+	enc->fillBuffer(_timestamp_fill.get(), NS::Range::Make(0, 4), 0);
+	enc->endEncoding();
+}
+
 void MDCommandBuffer::commit() {
 	end();
 	if (use_barriers) {

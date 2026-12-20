@@ -488,6 +488,18 @@ public:
 
 	// ----- TIMESTAMP -----
 
+	// Starfall: a pool is a counter sample buffer of the timestamp set (null where the GPU cannot sample at stage
+	// boundaries); GPU ticks to nanoseconds calibrated against the CPU clock, as MoltenVK's timestampPeriod.
+	struct TimestampPool {
+		MTL::CounterSampleBuffer *buffer = nullptr;
+		uint32_t count = 0;
+	};
+	MTL::CounterSet *_timestamp_set = nullptr;
+	bool _timestamp_checked = false;
+	uint64_t _calib_cpu = 0, _calib_gpu = 0;
+	double _timestamp_period = 1.0;
+	void _calibrate_timestamps();
+
 	// Basic.
 	virtual QueryPoolID timestamp_query_pool_create(uint32_t p_query_count) override final;
 	virtual void timestamp_query_pool_free(QueryPoolID p_pool_id) override final;

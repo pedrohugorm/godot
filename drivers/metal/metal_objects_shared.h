@@ -682,6 +682,9 @@ public:
 	virtual void commit() = 0;
 	virtual void end() = 0;
 
+	/// Samples the GPU's clock into p_buffer at p_index, between passes (Starfall: Metal timestamp queries).
+	virtual void sample_timestamp(MTL::CounterSampleBuffer *p_buffer, uint32_t p_index) = 0;
+
 	virtual void bind_pipeline(RDD::PipelineID p_pipeline) = 0;
 	void encode_push_constant_data(RDD::ShaderID p_shader, VectorView<uint32_t> p_data);
 
