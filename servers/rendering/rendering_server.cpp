@@ -36,8 +36,26 @@
 #include "core/object/class_db.h"
 #include "core/os/os.h"
 #include "core/variant/typed_array.h"
+#include "servers/rendering/present_times.h"
 #include "servers/rendering/rendering_device.h"
 #include "servers/rendering/rendering_server_types.h"
+
+PackedFloat64Array RenderingServer::get_present_times(uint64_t p_since) const {
+	// the first entry is the count written so far, to pass back next time; then each present since (at most the ring)
+	const uint64_t now = PresentTimes::written.load(std::memory_order_acquire);
+	uint64_t from = p_since > now ? now : p_since;
+	if (now - from > PresentTimes::SIZE) {
+		from = now - PresentTimes::SIZE;
+	}
+	PackedFloat64Array r;
+	r.resize(1 + (int64_t)(now - from));
+	double *w = r.ptrw();
+	w[0] = (double)now;
+	for (uint64_t i = from; i < now; i++) {
+		w[1 + (i - from)] = PresentTimes::ring[i % PresentTimes::SIZE];
+	}
+	return r;
+}
 #include "servers/rendering/shader_language.h"
 #include "servers/rendering/shader_warnings.h"
 
@@ -3510,6 +3528,7 @@ void RenderingServer::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("request_frame_drawn_callback", "callable"), &RenderingServer::request_frame_drawn_callback);
 	ClassDB::bind_method(D_METHOD("has_changed"), &RenderingServer::has_changed);
 	ClassDB::bind_method(D_METHOD("get_rendering_info", "info"), &RenderingServer::get_rendering_info);
+	ClassDB::bind_method(D_METHOD("get_present_times", "since"), &RenderingServer::get_present_times);
 	ClassDB::bind_method(D_METHOD("get_video_adapter_name"), &RenderingServer::get_video_adapter_name);
 	ClassDB::bind_method(D_METHOD("get_video_adapter_vendor"), &RenderingServer::get_video_adapter_vendor);
 	ClassDB::bind_method(D_METHOD("get_video_adapter_type"), &RenderingServer::get_video_adapter_type);

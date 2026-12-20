@@ -35,6 +35,7 @@
 #include "drivers/metal/metal3_objects.h"
 #include "drivers/metal/metal_objects_shared.h"
 #include "drivers/metal/rendering_device_driver_metal3.h"
+#include "servers/rendering/present_times.h"
 
 #include <objc/message.h>
 #include <os/log.h>
@@ -210,6 +211,8 @@ public:
 		count--;
 		front = (front + 1) % frame_buffers.size();
 
+		// starfall: when it reached the screen (0: dropped), for counting missed refreshes
+		drawable->addPresentedHandler([](MTL::Drawable *p_drawable) { PresentTimes::record(p_drawable->presentedTime()); });
 		if (vsync_mode != DisplayServerEnums::VSYNC_DISABLED) {
 			p_cmd_buffer->get_command_buffer()->presentDrawableAfterMinimumDuration(drawable, present_minimum_duration);
 		} else {
@@ -361,6 +364,7 @@ public:
 		MDFrameBuffer *frame_buffer = &frame_buffers[rear];
 
 		if (drawables[rear] != nullptr) {
+			drawables[rear]->addPresentedHandler([](MTL::Drawable *p_drawable) { PresentTimes::record(p_drawable->presentedTime()); });
 			p_cmd_buffer->get_command_buffer()->presentDrawable(drawables[rear]);
 			drawables[rear] = nullptr;
 		}
