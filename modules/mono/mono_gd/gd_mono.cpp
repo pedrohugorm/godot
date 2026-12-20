@@ -50,6 +50,7 @@
 #include "core/config/project_settings.h"
 #include "core/io/dir_access.h"
 #include "core/io/file_access.h"
+#include "core/io/json.h"
 #include "core/os/os.h"
 #include "core/os/thread.h"
 
@@ -69,6 +70,7 @@ namespace {
 hostfxr_initialize_for_dotnet_command_line_fn hostfxr_initialize_for_dotnet_command_line = nullptr;
 hostfxr_initialize_for_runtime_config_fn hostfxr_initialize_for_runtime_config = nullptr;
 hostfxr_get_runtime_delegate_fn hostfxr_get_runtime_delegate = nullptr;
+hostfxr_set_runtime_property_value_fn hostfxr_set_runtime_property_value = nullptr;
 hostfxr_close_fn hostfxr_close = nullptr;
 
 #ifndef TOOLS_ENABLED
@@ -289,6 +291,11 @@ bool load_hostfxr(void *&r_hostfxr_dll_handle) {
 	ERR_FAIL_COND_V(err != OK, false);
 	hostfxr_get_runtime_delegate = (hostfxr_get_runtime_delegate_fn)symbol;
 
+	// optional: the project's collector settings are put through it (apply_project_gc_settings)
+	if (OS::get_singleton()->get_dynamic_library_symbol_handle(lib, "hostfxr_set_runtime_property_value", symbol, true) == OK) {
+		hostfxr_set_runtime_property_value = (hostfxr_set_runtime_property_value_fn)symbol;
+	}
+
 	err = OS::get_singleton()->get_dynamic_library_symbol_handle(lib, "hostfxr_close", symbol);
 	ERR_FAIL_COND_V(err != OK, false);
 	hostfxr_close = (hostfxr_close_fn)symbol;
@@ -362,6 +369,46 @@ bool load_coreclr(void *&r_coreclr_dll_handle) {
 #endif
 
 #ifdef TOOLS_ENABLED
+// The project's own garbage collector settings (System.GC.*, from its csproj into its .runtimeconfig.json), put on
+// the runtime before it starts. The editor binary hosts .NET from GodotPlugins.runtimeconfig.json, so a game run from
+// it got the workstation collector whatever the project asked: one thread collecting, gen1 pauses of 6-12 ms in the
+// frame (starfall #233, 2026-12-20; an exported game reads its own .runtimeconfig.json).
+void apply_project_gc_settings(hostfxr_handle p_cxt) {
+	if (hostfxr_set_runtime_property_value == nullptr || ProjectSettings::get_singleton() == nullptr) {
+		return;
+	}
+	String name = Path::get_csharp_project_name();
+	if (name.is_empty()) {
+		return;
+	}
+	String path = ProjectSettings::get_singleton()->globalize_path(
+			GodotSharpDirs::get_res_temp_assemblies_dir().path_join(name + ".runtimeconfig.json"));
+	if (!FileAccess::exists(path)) {
+		return;
+	}
+	Variant parsed = JSON::parse_string(FileAccess::get_file_as_string(path));
+	if (parsed.get_type() != Variant::DICTIONARY) {
+		return;
+	}
+	Dictionary options = Dictionary(parsed).get("runtimeOptions", Dictionary());
+	Dictionary properties = options.get("configProperties", Dictionary());
+	Array keys = properties.keys();
+	for (int i = 0; i < keys.size(); i++) {
+		String key = keys[i];
+		if (!key.begins_with("System.GC.")) {
+			continue;
+		}
+		Variant value = properties[key];
+		String text = value.get_type() == Variant::BOOL ? String(bool(value) ? "true" : "false")
+				: value.get_type() == Variant::FLOAT || value.get_type() == Variant::INT ? itos(int64_t(double(value)))
+																						 : String(value);
+		HostFxrCharString k = str_to_hostfxr(key);
+		HostFxrCharString v = str_to_hostfxr(text);
+		hostfxr_set_runtime_property_value(p_cxt, get_data(k), get_data(v));
+		print_verbose(".NET: " + key + " = " + text + " (the project's)");
+	}
+}
+
 load_assembly_and_get_function_pointer_fn initialize_hostfxr_for_config(const char_t *p_config_path) {
 	hostfxr_handle cxt = nullptr;
 	int rc = hostfxr_initialize_for_runtime_config(p_config_path, nullptr, &cxt);
@@ -369,6 +416,8 @@ load_assembly_and_get_function_pointer_fn initialize_hostfxr_for_config(const ch
 		hostfxr_close(cxt);
 		ERR_FAIL_V_MSG(nullptr, "hostfxr_initialize_for_runtime_config failed with code: " + itos(rc));
 	}
+
+	apply_project_gc_settings(cxt);
 
 	void *load_assembly_and_get_function_pointer = nullptr;
 
