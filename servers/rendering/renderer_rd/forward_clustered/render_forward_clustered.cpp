@@ -621,8 +621,11 @@ void RenderForwardClustered::_render_list_template(RenderingDevice::DrawListID p
 				}
 				RD::get_singleton()->draw_list_draw(draw_list, false, mesh_storage->mesh_surface_get_vertex_count(mesh_surface), instance_count * 6);
 			} else if (cluster) {
-				// one indexed command a surface (its material bin): index count, 1, first index, 0, 0
-				RD::get_singleton()->draw_list_draw_indirect(draw_list, true, cluster_commands, surf->surface_index * sizeof(uint32_t) * 5, 1, 0);
+				// two indexed commands (index count, 1, first index, 0, 0): what the camera sees, at the index buffer's
+				// front, and what only a shadow needs (out of the camera's view, or hidden), at its back. A shadow pass
+				// draws both, the camera's passes the first
+				const bool shadow = p_pass_mode == PASS_MODE_SHADOW || p_pass_mode == PASS_MODE_SHADOW_DP;
+				RD::get_singleton()->draw_list_draw_indirect(draw_list, true, cluster_commands, 0, shadow ? 2 : 1, sizeof(uint32_t) * 5);
 			} else if (indirect) {
 				RD::get_singleton()->draw_list_draw_indirect(draw_list, index_array_rd.is_valid(), mesh_storage->_multimesh_get_command_buffer_rd_rid(surf->owner->data->base), surf->surface_index * sizeof(uint32_t) * mesh_storage->INDIRECT_MULTIMESH_COMMAND_STRIDE, 1, 0);
 			} else {
