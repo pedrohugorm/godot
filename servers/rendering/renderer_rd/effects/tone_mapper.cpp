@@ -168,6 +168,19 @@ void ToneMapper::tonemapper(RID p_source_color, RID p_dst_framebuffer, const Ton
 	tonemap.push_constant.pixel_size[0] = 1.0 / p_settings.texture_size.x;
 	tonemap.push_constant.pixel_size[1] = 1.0 / p_settings.texture_size.y;
 
+	// starfall (dynamic resolution): clamp reads to the drawn part's last texel centre.
+	if (p_settings.source_part.x > 0 && p_settings.source_part.y > 0 && p_settings.texture_size.x > 0 && p_settings.texture_size.y > 0) {
+		tonemap.push_constant.source_uv_max[0] = (p_settings.source_part.x - 0.5f) / p_settings.texture_size.x;
+		tonemap.push_constant.source_uv_max[1] = (p_settings.source_part.y - 0.5f) / p_settings.texture_size.y;
+		tonemap.push_constant.view_scale[0] = float(p_settings.source_part.x) / p_settings.texture_size.x;
+		tonemap.push_constant.view_scale[1] = float(p_settings.source_part.y) / p_settings.texture_size.y;
+	} else {
+		tonemap.push_constant.source_uv_max[0] = 1.0f;
+		tonemap.push_constant.source_uv_max[1] = 1.0f;
+		tonemap.push_constant.view_scale[0] = 1.0f;
+		tonemap.push_constant.view_scale[1] = 1.0f;
+	}
+
 	tonemap.push_constant.flags |= p_settings.convert_to_srgb ? TONEMAP_FLAG_CONVERT_TO_SRGB : 0;
 
 	if (p_settings.view_count > 1) {
@@ -209,6 +222,10 @@ void ToneMapper::tonemapper(RID p_source_color, RID p_dst_framebuffer, const Ton
 	ERR_FAIL_COND(shader.is_null());
 
 	RD::DrawListID draw_list = RD::get_singleton()->draw_list_begin(p_dst_framebuffer);
+	if (p_settings.scissor.has_area()) {
+		// starfall (dynamic resolution): write only the drawn part and its apron.
+		RD::get_singleton()->draw_list_enable_scissor(draw_list, p_settings.scissor);
+	}
 	RD::get_singleton()->draw_list_bind_render_pipeline(draw_list, tonemap.pipelines[mode].get_render_pipeline(RD::INVALID_ID, RD::get_singleton()->framebuffer_get_format(p_dst_framebuffer), false, RD::get_singleton()->draw_list_get_current_pass()));
 	RD::get_singleton()->draw_list_bind_uniform_set(draw_list, uniform_set_cache->get_cache(shader, 0, u_source_color), 0);
 	RD::get_singleton()->draw_list_bind_uniform_set(draw_list, uniform_set_cache->get_cache(shader, 1, u_exposure_texture), 1);

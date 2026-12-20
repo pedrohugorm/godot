@@ -222,12 +222,20 @@ void SMAA::process(Ref<RenderSceneBuffersRD> p_render_buffers, RID p_source_colo
 	u_blend_texture.append_id(linear_sampler);
 	u_blend_texture.append_id(blend_tex);
 
+	// starfall (dynamic resolution): only the drawn part and its apron are anti-aliased. The edges and
+	// weights are still cleared whole, so nothing outside reads as an edge.
+	const bool partial = p_render_buffers->is_render_partial();
+	const Rect2 scissor = Rect2(Point2(), p_render_buffers->get_render_apron_size());
+
 	{
 		int mode = SMAA_EDGE_DETECTION_COLOR;
 		RID shader = smaa.edge_shader.version_get_shader(smaa.edge_shader_version, mode);
 		ERR_FAIL_COND(shader.is_null());
 
 		RD::DrawListID draw_list = RD::get_singleton()->draw_list_begin(edges_framebuffer, RD::DRAW_CLEAR_COLOR_0 | RD::DRAW_CLEAR_STENCIL, Vector<Color>({ Color(0, 0, 0, 0) }), 1.0f, 0);
+		if (partial) {
+			RD::get_singleton()->draw_list_enable_scissor(draw_list, scissor);
+		}
 		RD::get_singleton()->draw_list_bind_render_pipeline(draw_list, smaa.pipelines[mode].get_render_pipeline(RD::INVALID_ID, RD::get_singleton()->framebuffer_get_format(edges_framebuffer), false, RD::get_singleton()->draw_list_get_current_pass()));
 		RD::get_singleton()->draw_list_bind_uniform_set(draw_list, uniform_set_cache->get_cache(shader, 0, u_source_color), 0);
 
@@ -242,6 +250,9 @@ void SMAA::process(Ref<RenderSceneBuffersRD> p_render_buffers, RID p_source_colo
 		ERR_FAIL_COND(shader.is_null());
 
 		RD::DrawListID draw_list = RD::get_singleton()->draw_list_begin(blend_framebuffer, RD::DRAW_CLEAR_COLOR_0, Vector<Color>({ Color(0, 0, 0, 0) }));
+		if (partial) {
+			RD::get_singleton()->draw_list_enable_scissor(draw_list, scissor);
+		}
 		RD::get_singleton()->draw_list_bind_render_pipeline(draw_list, smaa.pipelines[mode].get_render_pipeline(RD::INVALID_ID, RD::get_singleton()->framebuffer_get_format(blend_framebuffer), false, RD::get_singleton()->draw_list_get_current_pass()));
 		RD::get_singleton()->draw_list_bind_uniform_set(draw_list, uniform_set_cache->get_cache(shader, 0, u_edges_texture), 0);
 		RD::get_singleton()->draw_list_bind_uniform_set(draw_list, uniform_set_cache->get_cache(shader, 1, u_area_texture, u_search_texture), 1);
@@ -257,6 +268,9 @@ void SMAA::process(Ref<RenderSceneBuffersRD> p_render_buffers, RID p_source_colo
 		ERR_FAIL_COND(shader.is_null());
 
 		RD::DrawListID draw_list = RD::get_singleton()->draw_list_begin(p_dst_framebuffer, RD::DRAW_IGNORE_COLOR_0);
+		if (partial) {
+			RD::get_singleton()->draw_list_enable_scissor(draw_list, scissor);
+		}
 		RD::get_singleton()->draw_list_bind_render_pipeline(draw_list, smaa.pipelines[mode].get_render_pipeline(RD::INVALID_ID, RD::get_singleton()->framebuffer_get_format(p_dst_framebuffer), false, RD::get_singleton()->draw_list_get_current_pass()));
 		RD::get_singleton()->draw_list_bind_uniform_set(draw_list, uniform_set_cache->get_cache(shader, 0, u_source_color), 0);
 		RD::get_singleton()->draw_list_bind_uniform_set(draw_list, uniform_set_cache->get_cache(shader, 1, u_blend_texture), 1);

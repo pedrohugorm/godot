@@ -114,4 +114,8 @@ public:
 	virtual void set_texture_mipmap_bias(float p_texture_mipmap_bias) = 0;
 	virtual void set_anisotropic_filtering_level(RSE::ViewportAnisotropicFiltering p_anisotropic_filtering_level) = 0;
 	virtual void set_use_debanding(bool p_use_debanding) = 0;
+
+	// starfall (dynamic resolution): draw this frame's 3D into the top-left p_size of the buffers, which stay at their
+	// configured size. A renderer that can't keeps drawing all of them.
+	virtual void set_dynamic_render_size(bool p_enabled, const Size2i &p_size) {}
 };

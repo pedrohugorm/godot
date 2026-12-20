@@ -31,7 +31,8 @@ layout(push_constant, std430) uniform Params {
 	float z_near;
 	bool orthogonal;
 	float radius_sq;
-	uvec2 pad;
+	// starfall (dynamic resolution): the last depth texel read; past it the edge repeats
+	ivec2 source_max;
 }
 params;
 
@@ -186,11 +187,11 @@ void main() {
 #ifdef USE_HALF_BUFFERS
 // Half buffers means that we divide depth into two half res buffers (we only capture 1/4 of pixels).
 #ifdef USE_HALF_SIZE
-	float sample_00 = texelFetch(source_depth, ivec2(4 * gl_GlobalInvocationID.x + 0, 4 * gl_GlobalInvocationID.y + 0), 0).x;
-	float sample_11 = texelFetch(source_depth, ivec2(4 * gl_GlobalInvocationID.x + 2, 4 * gl_GlobalInvocationID.y + 2), 0).x;
+	float sample_00 = texelFetch(source_depth, min(ivec2(4 * gl_GlobalInvocationID.x + 0, 4 * gl_GlobalInvocationID.y + 0), params.source_max), 0).x;
+	float sample_11 = texelFetch(source_depth, min(ivec2(4 * gl_GlobalInvocationID.x + 2, 4 * gl_GlobalInvocationID.y + 2), params.source_max), 0).x;
 #else
-	float sample_00 = texelFetch(source_depth, ivec2(2 * gl_GlobalInvocationID.x + 0, 2 * gl_GlobalInvocationID.y + 0), 0).x;
-	float sample_11 = texelFetch(source_depth, ivec2(2 * gl_GlobalInvocationID.x + 1, 2 * gl_GlobalInvocationID.y + 1), 0).x;
+	float sample_00 = texelFetch(source_depth, min(ivec2(2 * gl_GlobalInvocationID.x + 0, 2 * gl_GlobalInvocationID.y + 0), params.source_max), 0).x;
+	float sample_11 = texelFetch(source_depth, min(ivec2(2 * gl_GlobalInvocationID.x + 1, 2 * gl_GlobalInvocationID.y + 1), params.source_max), 0).x;
 #endif
 	sample_00 = screen_space_to_view_space_depth(sample_00);
 	sample_11 = screen_space_to_view_space_depth(sample_11);
@@ -202,18 +203,24 @@ void main() {
 	ivec2 depth_buffer_coord = 4 * ivec2(gl_GlobalInvocationID.xy);
 	ivec2 output_coord = ivec2(gl_GlobalInvocationID);
 
-	vec2 uv = (vec2(depth_buffer_coord) + 0.5f) * params.pixel_size;
+	// starfall (dynamic resolution): texel by texel, each kept inside the drawn part (the texel centres the
+	// bilinear reads took, so the same values inside it)
 	vec4 samples;
-	samples.x = textureLodOffset(source_depth, uv, 0, ivec2(0, 2)).x;
-	samples.y = textureLodOffset(source_depth, uv, 0, ivec2(2, 2)).x;
-	samples.z = textureLodOffset(source_depth, uv, 0, ivec2(2, 0)).x;
-	samples.w = textureLodOffset(source_depth, uv, 0, ivec2(0, 0)).x;
+	samples.x = texelFetch(source_depth, min(depth_buffer_coord + ivec2(0, 2), params.source_max), 0).x;
+	samples.y = texelFetch(source_depth, min(depth_buffer_coord + ivec2(2, 2), params.source_max), 0).x;
+	samples.z = texelFetch(source_depth, min(depth_buffer_coord + ivec2(2, 0), params.source_max), 0).x;
+	samples.w = texelFetch(source_depth, min(depth_buffer_coord, params.source_max), 0).x;
 #else
 	ivec2 depth_buffer_coord = 2 * ivec2(gl_GlobalInvocationID.xy);
 	ivec2 output_coord = ivec2(gl_GlobalInvocationID);
 
-	vec2 uv = (vec2(depth_buffer_coord) + 0.5f) * params.pixel_size;
-	vec4 samples = textureGather(source_depth, uv);
+	// starfall (dynamic resolution): the gather's four texels (x = (0,1), y = (1,1), z = (1,0), w = (0,0)) one by
+	// one, each kept inside the drawn part
+	vec4 samples;
+	samples.x = texelFetch(source_depth, min(depth_buffer_coord + ivec2(0, 1), params.source_max), 0).x;
+	samples.y = texelFetch(source_depth, min(depth_buffer_coord + ivec2(1, 1), params.source_max), 0).x;
+	samples.z = texelFetch(source_depth, min(depth_buffer_coord + ivec2(1, 0), params.source_max), 0).x;
+	samples.w = texelFetch(source_depth, min(depth_buffer_coord, params.source_max), 0).x;
 #endif //USE_HALF_SIZE
 #ifdef GENERATE_MIPS
 	prepare_depths_and_mips(samples, output_coord, gl_LocalInvocationID.xy);

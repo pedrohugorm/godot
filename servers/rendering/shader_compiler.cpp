@@ -1396,7 +1396,13 @@ String ShaderCompiler::_dump_node_code(const SL::Node *p_node, int p_level, Gene
 							}
 						} else if (multiview_uv_needed && !texture_func_no_uv && i == 2) {
 							// UV coordinate after using color, depth or normal roughness texture.
-							node_code = "multiview_uv(" + node_code + ".xy)";
+							if (actions.dynres_screen_uv) {
+								// starfall (dynamic resolution): SCREEN_UV spans the drawn part; these textures are
+								// read at the buffer UV inside it.
+								node_code = "multiview_uv(dynres_uv(" + node_code + ".xy))";
+							} else {
+								node_code = "multiview_uv(" + node_code + ".xy)";
+							}
 
 							code += node_code;
 						} else if (is_radiance_texture && !texture_func_no_uv && i == 2) {

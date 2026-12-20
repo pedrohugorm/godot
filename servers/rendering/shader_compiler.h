@@ -107,6 +107,8 @@ public:
 		uint32_t base_varying_index = 0;
 		bool apply_luminance_multiplier = false;
 		bool check_multiview_samplers = false;
+		// starfall (dynamic resolution): wrap the UV of screen, depth and normal-roughness reads in dynres_uv()
+		bool dynres_screen_uv = false;
 	};
 
 private:

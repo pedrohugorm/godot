@@ -86,8 +86,12 @@ void FSR::process(Ref<RenderSceneBuffersRD> p_render_buffers, RID p_source_rd_te
 	RD::ComputeListID compute_list = RD::get_singleton()->compute_list_begin();
 	RD::get_singleton()->compute_list_bind_compute_pipeline(compute_list, pipeline.get_rid());
 
-	push_constant.resolution_width = internal_size.width;
-	push_constant.resolution_height = internal_size.height;
+	// starfall (dynamic resolution): upscale only the drawn part (top-left) of the source.
+	const Size2i render_size = p_render_buffers->get_render_size();
+	push_constant.resolution_width = render_size.width;
+	push_constant.resolution_height = render_size.height;
+	push_constant.input_width = internal_size.width;
+	push_constant.input_height = internal_size.height;
 	push_constant.upscaled_width = target_size.width;
 	push_constant.upscaled_height = target_size.height;
 	push_constant.sharpness = fsr_upscale_sharpness;

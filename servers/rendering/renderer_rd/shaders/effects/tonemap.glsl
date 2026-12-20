@@ -84,10 +84,32 @@ layout(push_constant, std430) uniform Params {
 	float luminance_multiplier;
 
 	vec4 tonemapper_params;
+
+	// starfall (dynamic resolution): the scene fills only the top-left part of source_color.
+	// Reads are clamped to its last texel centre (edge replicate), and glow_map, which maps
+	// to the view, is read by the view's own UV.
+	vec2 source_uv_max;
+	vec2 view_scale;
 }
 params;
 
 layout(location = 0) out vec4 frag_color;
+
+#ifdef USE_MULTIVIEW
+vec4 src_lod(vec3 uv) {
+	return textureLod(source_color, vec3(min(uv.xy, params.source_uv_max), uv.z), 0.0);
+}
+vec4 src_off(vec3 uv, ivec2 o) {
+	return src_lod(vec3(uv.xy + vec2(o) * params.pixel_size, uv.z));
+}
+#else
+vec4 src_lod(vec2 uv) {
+	return textureLod(source_color, min(uv, params.source_uv_max), 0.0);
+}
+vec4 src_off(vec2 uv, ivec2 o) {
+	return src_lod(uv + vec2(o) * params.pixel_size);
+}
+#endif
 
 // Based on Reinhard's extended formula, see equation 4 in https://doi.org/cjbgrt
 vec3 tonemap_reinhard(vec3 color) {
@@ -545,10 +567,10 @@ vec3 do_fxaa(vec3 color, float exposure, vec2 uv_interp) {
 	const float SUBPIXEL_QUALITY = 0.75;
 
 #ifdef USE_MULTIVIEW
-	float lumaUp = rgb2luma(textureLodOffset(source_color, vec3(uv_interp, ViewIndex), 0.0, ivec2(0, 1)).xyz * exposure * params.luminance_multiplier);
-	float lumaDown = rgb2luma(textureLodOffset(source_color, vec3(uv_interp, ViewIndex), 0.0, ivec2(0, -1)).xyz * exposure * params.luminance_multiplier);
-	float lumaLeft = rgb2luma(textureLodOffset(source_color, vec3(uv_interp, ViewIndex), 0.0, ivec2(-1, 0)).xyz * exposure * params.luminance_multiplier);
-	float lumaRight = rgb2luma(textureLodOffset(source_color, vec3(uv_interp, ViewIndex), 0.0, ivec2(1, 0)).xyz * exposure * params.luminance_multiplier);
+	float lumaUp = rgb2luma(src_off(vec3(uv_interp, ViewIndex),ivec2(0, 1)).xyz * exposure * params.luminance_multiplier);
+	float lumaDown = rgb2luma(src_off(vec3(uv_interp, ViewIndex),ivec2(0, -1)).xyz * exposure * params.luminance_multiplier);
+	float lumaLeft = rgb2luma(src_off(vec3(uv_interp, ViewIndex),ivec2(-1, 0)).xyz * exposure * params.luminance_multiplier);
+	float lumaRight = rgb2luma(src_off(vec3(uv_interp, ViewIndex),ivec2(1, 0)).xyz * exposure * params.luminance_multiplier);
 
 	float lumaCenter = rgb2luma(color);
 
@@ -561,10 +583,10 @@ vec3 do_fxaa(vec3 color, float exposure, vec2 uv_interp) {
 		return color;
 	}
 
-	float lumaDownLeft = rgb2luma(textureLodOffset(source_color, vec3(uv_interp, ViewIndex), 0.0, ivec2(-1, -1)).xyz * exposure * params.luminance_multiplier);
-	float lumaUpRight = rgb2luma(textureLodOffset(source_color, vec3(uv_interp, ViewIndex), 0.0, ivec2(1, 1)).xyz * exposure * params.luminance_multiplier);
-	float lumaUpLeft = rgb2luma(textureLodOffset(source_color, vec3(uv_interp, ViewIndex), 0.0, ivec2(-1, 1)).xyz * exposure * params.luminance_multiplier);
-	float lumaDownRight = rgb2luma(textureLodOffset(source_color, vec3(uv_interp, ViewIndex), 0.0, ivec2(1, -1)).xyz * exposure * params.luminance_multiplier);
+	float lumaDownLeft = rgb2luma(src_off(vec3(uv_interp, ViewIndex),ivec2(-1, -1)).xyz * exposure * params.luminance_multiplier);
+	float lumaUpRight = rgb2luma(src_off(vec3(uv_interp, ViewIndex),ivec2(1, 1)).xyz * exposure * params.luminance_multiplier);
+	float lumaUpLeft = rgb2luma(src_off(vec3(uv_interp, ViewIndex),ivec2(-1, 1)).xyz * exposure * params.luminance_multiplier);
+	float lumaDownRight = rgb2luma(src_off(vec3(uv_interp, ViewIndex),ivec2(1, -1)).xyz * exposure * params.luminance_multiplier);
 
 	float lumaDownUp = lumaDown + lumaUp;
 	float lumaLeftRight = lumaLeft + lumaRight;
@@ -609,8 +631,8 @@ vec3 do_fxaa(vec3 color, float exposure, vec2 uv_interp) {
 	vec3 uv1 = vec3(currentUv - offset * QUALITY(0), ViewIndex);
 	vec3 uv2 = vec3(currentUv + offset * QUALITY(0), ViewIndex);
 
-	float lumaEnd1 = rgb2luma(textureLod(source_color, uv1, 0.0).xyz * exposure * params.luminance_multiplier);
-	float lumaEnd2 = rgb2luma(textureLod(source_color, uv2, 0.0).xyz * exposure * params.luminance_multiplier);
+	float lumaEnd1 = rgb2luma(src_lod(uv1).xyz * exposure * params.luminance_multiplier);
+	float lumaEnd2 = rgb2luma(src_lod(uv2).xyz * exposure * params.luminance_multiplier);
 	lumaEnd1 -= lumaLocalAverage;
 	lumaEnd2 -= lumaLocalAverage;
 
@@ -628,11 +650,11 @@ vec3 do_fxaa(vec3 color, float exposure, vec2 uv_interp) {
 	if (!reachedBoth) {
 		for (int i = 2; i < ITERATIONS; i++) {
 			if (!reached1) {
-				lumaEnd1 = rgb2luma(textureLod(source_color, uv1, 0.0).xyz * exposure * params.luminance_multiplier);
+				lumaEnd1 = rgb2luma(src_lod(uv1).xyz * exposure * params.luminance_multiplier);
 				lumaEnd1 = lumaEnd1 - lumaLocalAverage;
 			}
 			if (!reached2) {
-				lumaEnd2 = rgb2luma(textureLod(source_color, uv2, 0.0).xyz * exposure * params.luminance_multiplier);
+				lumaEnd2 = rgb2luma(src_lod(uv2).xyz * exposure * params.luminance_multiplier);
 				lumaEnd2 = lumaEnd2 - lumaLocalAverage;
 			}
 			reached1 = abs(lumaEnd1) >= gradientScaled;
@@ -685,14 +707,14 @@ vec3 do_fxaa(vec3 color, float exposure, vec2 uv_interp) {
 		finalUv.x += finalOffset * stepLength;
 	}
 
-	vec3 finalColor = textureLod(source_color, finalUv, 0.0).xyz * exposure * params.luminance_multiplier;
+	vec3 finalColor = src_lod(finalUv).xyz * exposure * params.luminance_multiplier;
 	return finalColor;
 
 #else
-	float lumaUp = rgb2luma(textureLodOffset(source_color, uv_interp, 0.0, ivec2(0, 1)).xyz * exposure * params.luminance_multiplier);
-	float lumaDown = rgb2luma(textureLodOffset(source_color, uv_interp, 0.0, ivec2(0, -1)).xyz * exposure * params.luminance_multiplier);
-	float lumaLeft = rgb2luma(textureLodOffset(source_color, uv_interp, 0.0, ivec2(-1, 0)).xyz * exposure * params.luminance_multiplier);
-	float lumaRight = rgb2luma(textureLodOffset(source_color, uv_interp, 0.0, ivec2(1, 0)).xyz * exposure * params.luminance_multiplier);
+	float lumaUp = rgb2luma(src_off(uv_interp,ivec2(0, 1)).xyz * exposure * params.luminance_multiplier);
+	float lumaDown = rgb2luma(src_off(uv_interp,ivec2(0, -1)).xyz * exposure * params.luminance_multiplier);
+	float lumaLeft = rgb2luma(src_off(uv_interp,ivec2(-1, 0)).xyz * exposure * params.luminance_multiplier);
+	float lumaRight = rgb2luma(src_off(uv_interp,ivec2(1, 0)).xyz * exposure * params.luminance_multiplier);
 
 	float lumaCenter = rgb2luma(color);
 
@@ -705,10 +727,10 @@ vec3 do_fxaa(vec3 color, float exposure, vec2 uv_interp) {
 		return color;
 	}
 
-	float lumaDownLeft = rgb2luma(textureLodOffset(source_color, uv_interp, 0.0, ivec2(-1, -1)).xyz * exposure * params.luminance_multiplier);
-	float lumaUpRight = rgb2luma(textureLodOffset(source_color, uv_interp, 0.0, ivec2(1, 1)).xyz * exposure * params.luminance_multiplier);
-	float lumaUpLeft = rgb2luma(textureLodOffset(source_color, uv_interp, 0.0, ivec2(-1, 1)).xyz * exposure * params.luminance_multiplier);
-	float lumaDownRight = rgb2luma(textureLodOffset(source_color, uv_interp, 0.0, ivec2(1, -1)).xyz * exposure * params.luminance_multiplier);
+	float lumaDownLeft = rgb2luma(src_off(uv_interp,ivec2(-1, -1)).xyz * exposure * params.luminance_multiplier);
+	float lumaUpRight = rgb2luma(src_off(uv_interp,ivec2(1, 1)).xyz * exposure * params.luminance_multiplier);
+	float lumaUpLeft = rgb2luma(src_off(uv_interp,ivec2(-1, 1)).xyz * exposure * params.luminance_multiplier);
+	float lumaDownRight = rgb2luma(src_off(uv_interp,ivec2(1, -1)).xyz * exposure * params.luminance_multiplier);
 
 	float lumaDownUp = lumaDown + lumaUp;
 	float lumaLeftRight = lumaLeft + lumaRight;
@@ -753,8 +775,8 @@ vec3 do_fxaa(vec3 color, float exposure, vec2 uv_interp) {
 	vec2 uv1 = currentUv - offset * QUALITY(0);
 	vec2 uv2 = currentUv + offset * QUALITY(0);
 
-	float lumaEnd1 = rgb2luma(textureLod(source_color, uv1, 0.0).xyz * exposure * params.luminance_multiplier);
-	float lumaEnd2 = rgb2luma(textureLod(source_color, uv2, 0.0).xyz * exposure * params.luminance_multiplier);
+	float lumaEnd1 = rgb2luma(src_lod(uv1).xyz * exposure * params.luminance_multiplier);
+	float lumaEnd2 = rgb2luma(src_lod(uv2).xyz * exposure * params.luminance_multiplier);
 	lumaEnd1 -= lumaLocalAverage;
 	lumaEnd2 -= lumaLocalAverage;
 
@@ -772,11 +794,11 @@ vec3 do_fxaa(vec3 color, float exposure, vec2 uv_interp) {
 	if (!reachedBoth) {
 		for (int i = 2; i < ITERATIONS; i++) {
 			if (!reached1) {
-				lumaEnd1 = rgb2luma(textureLod(source_color, uv1, 0.0).xyz * exposure * params.luminance_multiplier);
+				lumaEnd1 = rgb2luma(src_lod(uv1).xyz * exposure * params.luminance_multiplier);
 				lumaEnd1 = lumaEnd1 - lumaLocalAverage;
 			}
 			if (!reached2) {
-				lumaEnd2 = rgb2luma(textureLod(source_color, uv2, 0.0).xyz * exposure * params.luminance_multiplier);
+				lumaEnd2 = rgb2luma(src_lod(uv2).xyz * exposure * params.luminance_multiplier);
 				lumaEnd2 = lumaEnd2 - lumaLocalAverage;
 			}
 			reached1 = abs(lumaEnd1) >= gradientScaled;
@@ -829,7 +851,7 @@ vec3 do_fxaa(vec3 color, float exposure, vec2 uv_interp) {
 		finalUv.x += finalOffset * stepLength;
 	}
 
-	vec3 finalColor = textureLod(source_color, finalUv, 0.0).xyz * exposure * params.luminance_multiplier;
+	vec3 finalColor = src_lod(finalUv).xyz * exposure * params.luminance_multiplier;
 	return finalColor;
 
 #endif
@@ -853,9 +875,9 @@ vec3 screen_space_dither(vec2 frag_coord, float bit_alignment_diviser) {
 
 void main() {
 #ifdef USE_MULTIVIEW
-	vec4 color = textureLod(source_color, vec3(uv_interp, ViewIndex), 0.0f);
+	vec4 color = src_lod(vec3(uv_interp, ViewIndex));
 #else
-	vec4 color = textureLod(source_color, uv_interp, 0.0f);
+	vec4 color = src_lod(uv_interp);
 #endif
 	color.rgb *= params.luminance_multiplier;
 
@@ -878,7 +900,7 @@ void main() {
 	if (bool(params.flags & FLAG_USE_GLOW) && params.glow_mode != GLOW_MODE_SOFTLIGHT) {
 		vec3 glow = gather_glow(source_glow, uv_interp) * params.glow_intensity;
 		if (params.glow_map_strength > 0.001) {
-			glow = mix(glow, texture(glow_map, uv_interp).rgb * glow, params.glow_map_strength);
+			glow = mix(glow, texture(glow_map, uv_interp / params.view_scale).rgb * glow, params.glow_map_strength);
 		}
 
 		if (params.glow_mode == GLOW_MODE_MIX) {
@@ -900,7 +922,7 @@ void main() {
 		// can exceed a 1.0 output value.
 		vec3 glow = gather_glow(source_glow, uv_interp) * params.glow_intensity;
 		if (params.glow_map_strength > 0.001) {
-			glow = mix(glow, texture(glow_map, uv_interp).rgb * glow, params.glow_map_strength);
+			glow = mix(glow, texture(glow_map, uv_interp / params.view_scale).rgb * glow, params.glow_map_strength);
 		}
 		glow = apply_tonemapping(glow);
 		color.rgb = apply_glow(color.rgb, glow, params.white);

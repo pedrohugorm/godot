@@ -122,6 +122,10 @@ private:
 		float luminance_multiplier; //  4 - 96
 
 		float tonemapper_params[4]; //  16 - 112
+
+		// starfall (dynamic resolution): see tonemap.glsl.
+		float source_uv_max[2]; //  8 - 120
+		float view_scale[2]; //  8 - 128
 	};
 
 	struct TonemapPushConstantMobile {
@@ -207,6 +211,11 @@ public:
 		bool bilinear_filtering = true;
 
 		bool convert_to_srgb = false;
+
+		// starfall (dynamic resolution): the drawn part of the source (top-left, in texels) and the
+		// destination area to write (its apron included). Empty means the whole texture.
+		Size2i source_part;
+		Rect2i scissor;
 	};
 
 	void tonemapper(RID p_source_color, RID p_dst_framebuffer, const TonemapSettings &p_settings);

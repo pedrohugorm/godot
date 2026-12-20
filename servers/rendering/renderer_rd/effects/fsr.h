@@ -64,7 +64,9 @@ private:
 		float upscaled_height;
 		float sharpness;
 		int pass;
-		int pad[2];
+		// starfall (dynamic resolution): the source texture's size; resolution_* is the drawn part of it.
+		float input_width;
+		float input_height;
 	};
 
 	FsrUpscaleShaderRD fsr_shader;

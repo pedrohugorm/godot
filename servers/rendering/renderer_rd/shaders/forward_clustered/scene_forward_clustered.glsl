@@ -173,6 +173,15 @@ ivec2 multiview_uv(ivec2 uv) {
 }
 #endif //USE_MULTIVIEW
 
+// starfall (dynamic resolution): a SCREEN_UV (over the drawn part) to the buffer UV the screen, depth and
+// normal-roughness textures are read at, kept inside the drawn part. Pixel coordinates are already buffer ones.
+vec2 dynres_uv(vec2 uv) {
+	return min(uv * scene_data_block.data.dynres_scale, scene_data_block.data.dynres_uv_max);
+}
+ivec2 dynres_uv(ivec2 uv) {
+	return uv;
+}
+
 #if !defined(MODE_RENDER_DEPTH) && !defined(MODE_UNSHADED) && defined(USE_VERTEX_LIGHTING)
 layout(location = 12) out vec4 diffuse_light_interp;
 layout(location = 13) out vec4 specular_light_interp;
@@ -563,7 +572,8 @@ void vertex_shader(vec3 vertex_input,
 	vec2 clip_pos = clamp((gl_Position.xy / gl_Position.w) * 0.5 + 0.5, 0.0, 1.0);
 #endif
 
-	uvec2 screen_size = uvec2(1.0 / scene_data.screen_pixel_size);
+	// starfall (dynamic resolution): the clusters cover the drawn part, which clip_pos spans
+	uvec2 screen_size = uvec2(scene_data.dynres_scale / scene_data.screen_pixel_size + 0.5);
 	uvec2 screen_pixel = clamp(uvec2(clip_pos * vec2(screen_size)), uvec2(0), screen_size - uvec2(1));
 	uvec2 cluster_pos = screen_pixel >> implementation_data.cluster_shift;
 	uint cluster_offset = (implementation_data.cluster_width * cluster_pos.y + cluster_pos.x) * (implementation_data.max_cluster_element_count_div_32 + 32);
@@ -1093,6 +1103,15 @@ ivec2 multiview_uv(ivec2 uv) {
 	return uv;
 }
 #endif // !USE_MULTIVIEW
+
+// starfall (dynamic resolution): see the vertex stage's copy.
+vec2 dynres_uv(vec2 uv) {
+	return min(uv * scene_data_block.data.dynres_scale, scene_data_block.data.dynres_uv_max);
+}
+ivec2 dynres_uv(ivec2 uv) {
+	return uv;
+}
+
 #if !defined(MODE_RENDER_DEPTH) && !defined(MODE_UNSHADED) && defined(USE_VERTEX_LIGHTING)
 layout(location = 12) in vec4 diffuse_light_interp;
 layout(location = 13) in vec4 specular_light_interp;
@@ -1595,7 +1614,8 @@ void fragment_shader(in SceneData scene_data) {
 #ifdef USE_MULTIVIEW
 		vec4 volumetric_fog = volumetric_fog_process(combined_uv, -vertex.z);
 #else
-		vec4 volumetric_fog = volumetric_fog_process(screen_uv, -vertex.z);
+		// starfall (dynamic resolution): the froxels span the frustum, so the UV over the drawn part
+		vec4 volumetric_fog = volumetric_fog_process(screen_uv / scene_data.dynres_scale, -vertex.z);
 #endif
 		vec4 res = vec4(0.0);
 		if (bool(scene_data.flags & SCENE_DATA_FLAGS_USE_FOG)) {

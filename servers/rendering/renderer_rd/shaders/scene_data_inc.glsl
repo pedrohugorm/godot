@@ -81,4 +81,8 @@ struct SceneData {
 	float IBL_exposure_normalization;
 	uint camera_visible_layers;
 	float pass_alpha_multiplier;
+
+	// starfall (dynamic resolution): the drawn part's share of the buffers, and the last buffer UV inside it.
+	vec2 dynres_scale;
+	vec2 dynres_uv_max;
 };

@@ -72,6 +72,7 @@ void RenderSceneBuffersRD::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_render_target"), &RenderSceneBuffersRD::get_render_target);
 	ClassDB::bind_method(D_METHOD("get_view_count"), &RenderSceneBuffersRD::get_view_count);
 	ClassDB::bind_method(D_METHOD("get_internal_size"), &RenderSceneBuffersRD::get_internal_size);
+	ClassDB::bind_method(D_METHOD("get_render_size"), &RenderSceneBuffersRD::get_render_size);
 	ClassDB::bind_method(D_METHOD("get_target_size"), &RenderSceneBuffersRD::get_target_size);
 	ClassDB::bind_method(D_METHOD("get_scaling_3d_mode"), &RenderSceneBuffersRD::get_scaling_3d_mode);
 	ClassDB::bind_method(D_METHOD("get_fsr_sharpness"), &RenderSceneBuffersRD::get_fsr_sharpness);
@@ -160,6 +161,7 @@ void RenderSceneBuffersRD::configure(const RenderSceneBuffersConfiguration *p_co
 
 	target_size = p_config->get_target_size();
 	internal_size = p_config->get_internal_size();
+	render_size = internal_size;
 	view_count = p_config->get_view_count();
 
 	scaling_3d_mode = p_config->get_scaling_3d_mode();
@@ -212,12 +214,23 @@ void RenderSceneBuffersRD::configure(const RenderSceneBuffersConfiguration *p_co
 	}
 }
 
+void RenderSceneBuffersRD::set_dynamic_render_size(bool p_enabled, const Size2i &p_size) {
+	dynamic_resolution = p_enabled;
+	if (!p_enabled) {
+		render_size = internal_size;
+		return;
+	}
+	render_size = Size2i(CLAMP(p_size.x, 1, internal_size.x), CLAMP(p_size.y, 1, internal_size.y));
+}
+
 void RenderSceneBuffersRD::configure_for_reflections(const Size2i p_reflection_size) {
 	// For now our render buffers for reflections are only used for effects/environment (Sky/Fog/Etc)
 	// Possibly at some point move our entire reflection atlas buffer management into this class
 
 	target_size = p_reflection_size;
 	internal_size = p_reflection_size;
+	render_size = p_reflection_size;
+	dynamic_resolution = false;
 	render_target = RID();
 	scaling_3d_mode = RSE::VIEWPORT_SCALING_3D_MODE_OFF;
 	fsr_sharpness = 0.0;

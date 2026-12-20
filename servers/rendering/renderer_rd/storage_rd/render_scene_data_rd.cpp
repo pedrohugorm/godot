@@ -136,6 +136,11 @@ void RenderSceneDataRD::update_ubo(RID p_uniform_buffer, RSE::ViewportDebugDraw 
 	ubo.screen_pixel_size[0] = screen_pixel_size.x;
 	ubo.screen_pixel_size[1] = screen_pixel_size.y;
 
+	ubo.dynres_scale[0] = dynres_scale.x;
+	ubo.dynres_scale[1] = dynres_scale.y;
+	ubo.dynres_uv_max[0] = dynres_uv_max.x;
+	ubo.dynres_uv_max[1] = dynres_uv_max.y;
+
 	ubo.shadow_atlas_pixel_size[0] = shadow_atlas_pixel_size.x;
 	ubo.shadow_atlas_pixel_size[1] = shadow_atlas_pixel_size.y;
 

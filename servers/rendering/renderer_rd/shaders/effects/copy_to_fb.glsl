@@ -71,6 +71,9 @@ void main() {
 #define FLAG_ALPHA_TO_ONE (1 << 5)
 #define FLAG_LINEAR (1 << 6)
 #define FLAG_NORMAL (1 << 7)
+// starfall (dynamic resolution): the source is larger than the destination by a ratio that changes with the
+// fraction; one bilinear tap a pixel skips source texels and aliases differently at each ratio
+#define FLAG_DOWNSCALE (1 << 9)
 
 layout(push_constant, std430) uniform Params {
 	vec4 section;
@@ -164,6 +167,13 @@ void main() {
 
 #else /* USE_MULTIVIEW */
 	vec4 color = textureLod(source_color, uv, 0.0);
+	if (bool(params.flags & FLAG_DOWNSCALE)) {
+		// four bilinear taps a quarter of the destination pixel out each way: the pixel's footprint in the source
+		// averaged (a 2×2 box at a ratio of 2, as one tap was), whatever the ratio
+		vec2 d = 0.25 * vec2(abs(dFdx(uv).x), abs(dFdy(uv).y));
+		color = 0.25 * (textureLod(source_color, uv + vec2(-d.x, -d.y), 0.0) + textureLod(source_color, uv + vec2(d.x, -d.y), 0.0) +
+						textureLod(source_color, uv + vec2(-d.x, d.y), 0.0) + textureLod(source_color, uv + vec2(d.x, d.y), 0.0));
+	}
 #ifdef MODE_TWO_SOURCES
 	color += textureLod(source_color2, uv, 0.0);
 #endif /* MODE_TWO_SOURCES */

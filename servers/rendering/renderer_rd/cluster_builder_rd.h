@@ -196,6 +196,10 @@ private:
 
 	Size2i screen_size;
 	Size2i cluster_screen_size;
+	// starfall (dynamic resolution): the part of the screen drawn this frame, and the clusters that cover it; the
+	// buffers stay sized for the whole screen
+	Size2i render_size;
+	Size2i render_cluster_size;
 
 	RID framebuffer;
 	RID cluster_render_buffer; // Used for creating.
@@ -231,6 +235,7 @@ private:
 public:
 	void setup(Size2i p_screen_size, uint32_t p_max_elements, RID p_depth_buffer, RID p_depth_buffer_sampler, RID p_color_buffer);
 
+	void set_render_size(const Size2i &p_render_size);
 	void begin(const Transform3D &p_view_transform, const Projection &p_cam_projection, bool p_flip_y);
 
 	_FORCE_INLINE_ void add_light(LightType p_type, const Transform3D &p_transform, float p_radius, float p_spot_aperture, const Vector2 &p_area_size) {

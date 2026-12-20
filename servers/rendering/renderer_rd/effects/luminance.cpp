@@ -89,8 +89,14 @@ void Luminance::LuminanceBuffers::configure(RenderSceneBuffersRD *p_render_buffe
 	int h = internal_size.y;
 
 	while (true) {
-		w = MAX(w / 8, 1);
-		h = MAX(h / 8, 1);
+		if (prefer_raster_effects) {
+			w = MAX(w / 8, 1);
+			h = MAX(h / 8, 1);
+		} else {
+			// starfall: rounded up, as the compute reduction now is (each level holds its partial last block)
+			w = MAX((w + 7) / 8, 1);
+			h = MAX((h + 7) / 8, 1);
+		}
 
 		RD::TextureFormat tf;
 		tf.format = RD::DATA_FORMAT_R32_SFLOAT;
@@ -246,8 +252,10 @@ void Luminance::luminance_reduction(RID p_source_texture, const Size2i p_source_
 
 			RD::get_singleton()->compute_list_dispatch_threads(compute_list, push_constant.source_size[0], push_constant.source_size[1], 1);
 
-			push_constant.source_size[0] = MAX(push_constant.source_size[0] / 8, 1);
-			push_constant.source_size[1] = MAX(push_constant.source_size[1] / 8, 1);
+			// starfall: every block written, the last partial one too (a size that isn't a multiple of 8, as a
+			// dynamic resolution's drawn part often isn't)
+			push_constant.source_size[0] = MAX((push_constant.source_size[0] + 7) / 8, 1);
+			push_constant.source_size[1] = MAX((push_constant.source_size[1] + 7) / 8, 1);
 		}
 
 		RD::get_singleton()->compute_list_end();

@@ -86,6 +86,11 @@ public:
 	float time;
 	float time_step;
 
+	// starfall (dynamic resolution): the drawn part's share of the buffers per axis, and the last buffer UV inside it
+	// (the centre of its last pixel), for SCREEN_UV and reads of the screen, depth and normal textures.
+	Vector2 dynres_scale = Vector2(1, 1);
+	Vector2 dynres_uv_max = Vector2(1, 1);
+
 	virtual Transform3D get_cam_transform() const override;
 	virtual Projection get_cam_projection() const override;
 
@@ -181,6 +186,9 @@ private:
 		float IBL_exposure_normalization; // Adjusts for baked exposure.
 		uint32_t camera_visible_layers;
 		float pass_alpha_multiplier;
+
+		float dynres_scale[2];
+		float dynres_uv_max[2];
 	};
 
 	struct UBODATA {

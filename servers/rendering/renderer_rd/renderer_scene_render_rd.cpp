@@ -379,7 +379,9 @@ void RendererSceneRenderRD::_render_buffers_copy_screen_texture(const RenderData
 		RID dest = rb->get_texture_slice(RB_SCOPE_BUFFERS, texture_name, v, 0);
 
 		if (can_use_storage) {
-			copy_effects->copy_to_rect(texture, dest, Rect2i(0, 0, size.x, size.y));
+			// starfall (dynamic resolution): the whole copy is made, past the drawn part from its edge, so the blurred
+			// mips read near the edge what a whole buffer's clamped edge gives
+			copy_effects->copy_to_rect(texture, dest, Rect2i(0, 0, size.x, size.y), false, false, false, false, false, false, rb->get_render_size());
 		} else {
 			RID fb = FramebufferCacheRD::get_singleton()->get_cache(dest);
 			copy_effects->copy_to_fb_rect(texture, fb, Rect2i(0, 0, size.x, size.y));
@@ -436,7 +438,8 @@ void RendererSceneRenderRD::_render_buffers_copy_depth_texture(const RenderDataR
 		RID depth_back_texture = rb->get_texture_slice(RB_SCOPE_BUFFERS, RB_TEX_BACK_DEPTH, v, 0);
 
 		if (can_use_storage) {
-			copy_effects->copy_to_rect(depth_texture, depth_back_texture, Rect2i(0, 0, size.x, size.y));
+			// starfall (dynamic resolution): past the drawn part its edge repeats
+			copy_effects->copy_to_rect(depth_texture, depth_back_texture, Rect2i(0, 0, size.x, size.y), false, false, false, false, false, false, rb->get_render_size());
 		} else {
 			RID depth_back_fb = FramebufferCacheRD::get_singleton()->get_cache(depth_back_texture);
 			if (p_use_msaa) {
@@ -486,6 +489,13 @@ void RendererSceneRenderRD::_render_buffers_post_process_and_tonemap(const Rende
 	bool use_smaa = smaa && rb->get_screen_space_aa() == RSE::VIEWPORT_SCREEN_SPACE_AA_SMAA;
 	// If doing bilinear or nearest scaling + FXAA / SMAA, the framebuffer must be scaled in a framebuffer copy after AA is applied.
 	bool using_scaling_pass = spatial_upscaler || ((use_fxaa || use_smaa) && (scale_mode == RSE::VIEWPORT_SCALING_3D_MODE_BILINEAR || scale_mode == RSE::VIEWPORT_SCALING_3D_MODE_NEAREST));
+	// starfall (dynamic resolution): the scene fills only the top-left part of the buffers, so the tonemap
+	// always writes an intermediate and a scaling pass stretches that part over the target. It does so at
+	// fraction 1 too, so a change of fraction never changes which passes run.
+	const bool dynres = rb->is_dynamic_resolution() && !use_upscaled_texture;
+	if (dynres) {
+		using_scaling_pass = true;
+	}
 
 	RID render_target = rb->get_render_target();
 	RID color_texture = use_upscaled_texture ? rb->get_upscaled_texture() : rb->get_internal_texture();
@@ -567,7 +577,8 @@ void RendererSceneRenderRD::_render_buffers_post_process_and_tonemap(const Rende
 		double step = RSG::camera_attributes->camera_attributes_get_auto_exposure_adjust_speed(p_render_data->camera_attributes) * time_step;
 		float auto_exposure_min_sensitivity = RSG::camera_attributes->camera_attributes_get_auto_exposure_min_sensitivity(p_render_data->camera_attributes);
 		float auto_exposure_max_sensitivity = RSG::camera_attributes->camera_attributes_get_auto_exposure_max_sensitivity(p_render_data->camera_attributes);
-		luminance->luminance_reduction(rb->get_internal_texture(), rb->get_internal_size(), luminance_buffers, auto_exposure_min_sensitivity, auto_exposure_max_sensitivity, step, set_immediate);
+		// starfall (dynamic resolution): the exposure is measured over the drawn part only
+		luminance->luminance_reduction(rb->get_internal_texture(), rb->get_render_size(), luminance_buffers, auto_exposure_min_sensitivity, auto_exposure_max_sensitivity, step, set_immediate);
 
 		// Swap final reduce with prev luminance.
 
@@ -608,7 +619,8 @@ void RendererSceneRenderRD::_render_buffers_post_process_and_tonemap(const Rende
 				Size2i vp_size = rb->get_texture_slice_size(RB_SCOPE_BUFFERS, RB_TEX_BLUR_1, 0);
 				RID source = rb->get_internal_texture(l);
 				RID dest = rb->get_texture_slice(RB_SCOPE_BUFFERS, RB_TEX_BLUR_1, l, 0);
-				copy_effects->gaussian_glow(source, dest, vp_size, environment_get_glow_strength(p_render_data->environment), true, environment_get_glow_hdr_luminance_cap(p_render_data->environment), environment_get_exposure(p_render_data->environment), environment_get_glow_bloom(p_render_data->environment), environment_get_glow_hdr_bleed_threshold(p_render_data->environment), environment_get_glow_hdr_bleed_scale(p_render_data->environment), luminance_texture, auto_exposure_scale);
+				// starfall (dynamic resolution): the glow chain stays whole, made past the drawn part from its edge
+				copy_effects->gaussian_glow(source, dest, vp_size, environment_get_glow_strength(p_render_data->environment), true, environment_get_glow_hdr_luminance_cap(p_render_data->environment), environment_get_exposure(p_render_data->environment), environment_get_glow_bloom(p_render_data->environment), environment_get_glow_hdr_bleed_threshold(p_render_data->environment), environment_get_glow_hdr_bleed_scale(p_render_data->environment), luminance_texture, auto_exposure_scale, rb->get_render_size());
 
 				for (int i = 1; i < (max_glow_index + 1); i++) {
 					source = dest;
@@ -722,6 +734,11 @@ void RendererSceneRenderRD::_render_buffers_post_process_and_tonemap(const Rende
 
 		tonemap.use_fxaa = use_fxaa;
 		tonemap.texture_size = Vector2i(color_size.x, color_size.y);
+		if (dynres && rb->is_render_partial()) {
+			// starfall (dynamic resolution): read the drawn part, write it and its apron.
+			tonemap.source_part = rb->get_render_size();
+			tonemap.scissor = Rect2i(Point2i(), rb->get_render_apron_size());
+		}
 
 		if (p_render_data->environment.is_valid()) {
 			// When we are using RGB10A2 render buffer format, our scene
@@ -879,7 +896,17 @@ void RendererSceneRenderRD::_render_buffers_post_process_and_tonemap(const Rende
 			RID source_texture = rb->get_texture(use_smaa ? SNAME("SMAA") : SNAME("Tonemapper"), SNAME("destination"));
 			RID dest_texture = texture_storage->render_target_get_rd_texture(render_target);
 			RID dest_fb = FramebufferCacheRD::get_singleton()->get_cache(dest_texture);
-			copy_effects->copy_to_fb_rect(source_texture, dest_fb, Rect2i(Point2i(), rb->get_target_size()), false, false, false, false, RID(), rb->get_view_count() > 1, false, false, false, Rect2(), 1.0, scale_mode != RSE::VIEWPORT_SCALING_3D_MODE_NEAREST);
+			// starfall (dynamic resolution): stretch only the drawn part over the target.
+			Rect2 src_rect;
+			if (dynres && rb->is_render_partial()) {
+				const Size2i internal = rb->get_internal_size();
+				const Size2i part = rb->get_render_size();
+				src_rect = Rect2(0, 0, float(part.x) / internal.x, float(part.y) / internal.y);
+			}
+			// a part larger than the target (a render scale over 1) is filtered over each pixel's footprint
+			const Size2i drawn = rb->get_render_size();
+			const bool downscale = dynres && (drawn.x > rb->get_target_size().x || drawn.y > rb->get_target_size().y);
+			copy_effects->copy_to_fb_rect(source_texture, dest_fb, Rect2i(Point2i(), rb->get_target_size()), false, false, false, false, RID(), rb->get_view_count() > 1, false, false, false, src_rect, 1.0, scale_mode != RSE::VIEWPORT_SCALING_3D_MODE_NEAREST, downscale);
 		}
 
 		if (dest_is_msaa_2d) {
@@ -1474,6 +1501,33 @@ void RendererSceneRenderRD::render_scene(const Ref<RenderSceneBuffers> &p_render
 		if (p_render_buffers.is_valid() && p_reflection_probe.is_null()) {
 			render_data.transparent_bg = texture_storage->render_target_get_transparent(rb->get_render_target());
 			render_data.render_region = texture_storage->render_target_get_render_region(rb->get_render_target());
+		}
+	}
+
+	if (rb.is_valid() && p_reflection_probe.is_null() && rb->is_render_partial()) {
+		// starfall (dynamic resolution): the passes that don't draw into a part of their buffers yet draw all of them.
+		const char *why = nullptr;
+		if (p_environment.is_valid() && (environment_get_ssr_enabled(p_environment) || environment_get_sdfgi_enabled(p_environment))) {
+			why = "SSR and SDFGI";
+		} else if (p_voxel_gi_instances.size() > 0) {
+			why = "VoxelGI";
+		} else if (p_camera_attributes.is_valid() && (RSG::camera_attributes->camera_attributes_get_dof_far_enabled(p_camera_attributes) || RSG::camera_attributes->camera_attributes_get_dof_near_enabled(p_camera_attributes))) {
+			why = "depth of field";
+		} else if (get_debug_draw_mode() != RSE::VIEWPORT_DEBUG_DRAW_DISABLED) {
+			why = "the debug draw modes";
+		}
+		if (why != nullptr) {
+			WARN_PRINT_ONCE(vformat("Dynamic resolution is not supported with %s; the viewport is drawn at its full internal size.", why));
+			rb->set_dynamic_render_size(true, rb->get_internal_size());
+		}
+	}
+	if (rb.is_valid() && p_reflection_probe.is_null()) {
+		Vector2 scale = rb->get_render_scale();
+		Size2i internal = rb->get_internal_size();
+		scene_data.dynres_scale = scale;
+		scene_data.dynres_uv_max = Vector2((rb->get_render_size().x - 0.5f) / MAX(internal.x, 1), (rb->get_render_size().y - 0.5f) / MAX(internal.y, 1));
+		if (rb->is_render_partial()) {
+			render_data.render_region = Rect2i(Point2i(), rb->get_render_size());
 		}
 	}
 

@@ -144,7 +144,14 @@ void RendererViewport::_configure_3d_render_buffers(Viewport *p_viewport) {
 			bool upscaler_available = p_viewport->fsr_enabled;
 			RSE::ViewportScaling3DType scaling_type = RSE::scaling_3d_mode_type(scaling_3d_mode);
 
-			if ((!upscaler_available || (scaling_type == RSE::VIEWPORT_SCALING_3D_TYPE_SPATIAL)) && scaling_3d_scale >= (1.0 - EPSILON) && scaling_3d_scale <= (1.0 + EPSILON)) {
+			if (p_viewport->dynamic_resolution && scaling_3d_mode == RSE::VIEWPORT_SCALING_3D_MODE_OFF) {
+				// starfall (dynamic resolution): what is drawn is scaled up to the target every frame, so the
+				// viewport always has a scaling pass; bilinear unless it asked for another.
+				scaling_3d_mode = RSE::VIEWPORT_SCALING_3D_MODE_BILINEAR;
+				scaling_type = RSE::scaling_3d_mode_type(scaling_3d_mode);
+			}
+
+			if (!p_viewport->dynamic_resolution && (!upscaler_available || (scaling_type == RSE::VIEWPORT_SCALING_3D_TYPE_SPATIAL)) && scaling_3d_scale >= (1.0 - EPSILON) && scaling_3d_scale <= (1.0 + EPSILON)) {
 				// No 3D scaling for spatial modes? Ignore scaling mode, this just introduces overhead.
 				// - Mobile can't perform optimal path
 				// - FSR does an extra pass (or 2 extra passes if 2D-MSAA is enabled)
@@ -302,6 +309,45 @@ void RendererViewport::_configure_3d_render_buffers(Viewport *p_viewport) {
 	}
 }
 
+void RendererViewport::_update_render_size(Viewport *p_viewport, bool p_xr) {
+	// starfall (dynamic resolution): the part of the buffers this frame's 3D is drawn into. The buffers stay at the
+	// internal size, so a new fraction makes nothing again (Unreal's view rect inside its preallocated extent).
+	Size2i internal = p_viewport->internal_size;
+	p_viewport->render_size = internal;
+	if (p_viewport->render_buffers.is_null()) {
+		return;
+	}
+	bool enabled = p_viewport->dynamic_resolution;
+	if (enabled) {
+		const char *why = nullptr;
+		if (p_xr || p_viewport->view_count > 1) {
+			why = "XR and multiview";
+		} else if (p_viewport->use_taa || RSE::scaling_3d_mode_type(p_viewport->scaling_3d_mode) == RSE::VIEWPORT_SCALING_3D_TYPE_TEMPORAL) {
+			why = "TAA and temporal upscaling";
+		} else if (p_viewport->scaling_3d_mode == RSE::VIEWPORT_SCALING_3D_MODE_METALFX_SPATIAL) {
+			why = "MetalFX spatial upscaling (it reads its whole input)";
+		} else if (OS::get_singleton()->get_current_rendering_method() != "forward_plus") {
+			why = "the Mobile and Compatibility renderers";
+		}
+		if (why != nullptr) {
+			WARN_PRINT_ONCE(vformat("Dynamic resolution is not supported with %s; the viewport is drawn at its full internal size.", why));
+			enabled = false;
+		}
+	}
+	if (enabled) {
+		float f = CLAMP(p_viewport->dynamic_scale, 0.25f, 1.0f);
+		// The width a multiple of 8 (whole compute groups), the height by the same share so the aspect holds.
+		int w = CLAMP(int(Math::round(internal.x * f / 8.0f)) * 8, MIN(8, internal.x), internal.x);
+		int h = CLAMP(int(Math::round(internal.y * (float(w) / MAX(internal.x, 1)))), 1, internal.y);
+		if (w >= internal.x - 4) {
+			w = internal.x;
+			h = internal.y;
+		}
+		p_viewport->render_size = Size2i(w, h);
+	}
+	p_viewport->render_buffers->set_dynamic_render_size(enabled, p_viewport->render_size);
+}
+
 void RendererViewport::_draw_3d(Viewport *p_viewport) {
 #ifndef _3D_DISABLED
 	RENDER_TIMESTAMP("> Render 3D Scene");
@@ -327,6 +373,8 @@ void RendererViewport::_draw_3d(Viewport *p_viewport) {
 			p_viewport->occlusion_buffer_dirty = false;
 		}
 	}
+
+	_update_render_size(p_viewport, xr_interface.is_valid());
 
 	float screen_mesh_lod_threshold = p_viewport->mesh_lod_threshold / float(p_viewport->size.width);
 	RSG::scene->render_camera(p_viewport->render_buffers, p_viewport->camera, p_viewport->scenario, p_viewport->self, p_viewport->internal_size, p_viewport->jitter_phase_count, screen_mesh_lod_threshold, p_viewport->shadow_atlas, xr_interface, p_viewport->window_output_max_value, &p_viewport->render_info);
@@ -1094,6 +1142,32 @@ void RendererViewport::viewport_set_scaling_3d_scale(RID p_viewport, float p_sca
 
 	viewport->scaling_3d_scale = CLAMP(p_scaling_3d_scale, 0.1, 2.0);
 	_configure_3d_render_buffers(viewport);
+}
+
+void RendererViewport::viewport_set_dynamic_resolution(RID p_viewport, bool p_enabled) {
+	Viewport *viewport = viewport_owner.get_or_null(p_viewport);
+	ERR_FAIL_NULL(viewport);
+
+	if (viewport->dynamic_resolution == p_enabled) {
+		return;
+	}
+	viewport->dynamic_resolution = p_enabled;
+	_configure_3d_render_buffers(viewport);
+}
+
+void RendererViewport::viewport_set_dynamic_scale(RID p_viewport, float p_scale) {
+	Viewport *viewport = viewport_owner.get_or_null(p_viewport);
+	ERR_FAIL_NULL(viewport);
+
+	// Only the drawn part changes; nothing is made again.
+	viewport->dynamic_scale = CLAMP(p_scale, 0.25f, 1.0f);
+}
+
+Size2i RendererViewport::viewport_get_render_size(RID p_viewport) const {
+	const Viewport *viewport = viewport_owner.get_or_null(p_viewport);
+	ERR_FAIL_NULL_V(viewport, Size2i());
+
+	return viewport->render_size;
 }
 
 void RendererViewport::viewport_set_size(RID p_viewport, int p_width, int p_height, int p_view_count) {

@@ -60,8 +60,9 @@ layout(push_constant, std430) uniform Params {
 	float upscaled_height;
 	float sharpness;
 	int pass;
-	int pad1;
-	int pad2;
+	// starfall (dynamic resolution): the source texture's size; resolution_* is the drawn part of it.
+	float input_width;
+	float input_height;
 }
 params;
 
@@ -158,7 +159,7 @@ void fsr_pass(AU2 pos) {
 void main() {
 	// Clang does not like unused functions. If ffx_a.h is included in the binary, clang will throw a fit and not compile so we must configure FSR in this shader
 	if (params.pass == FSR_UPSCALE_PASS_TYPE_EASU) {
-		FsrEasuCon(Const0, Const1, Const2, Const3, params.resolution_width, params.resolution_height, params.resolution_width, params.resolution_height, params.upscaled_width, params.upscaled_height);
+		FsrEasuCon(Const0, Const1, Const2, Const3, params.resolution_width, params.resolution_height, params.input_width, params.input_height, params.upscaled_width, params.upscaled_height);
 	} else if (params.pass == FSR_UPSCALE_PASS_TYPE_RCAS) {
 		FsrRcasCon(Const0, params.sharpness);
 	}

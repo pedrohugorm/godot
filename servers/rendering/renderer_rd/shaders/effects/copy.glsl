@@ -18,6 +18,7 @@ layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
 #define FLAG_COPY_ALL_SOURCE (1 << 7)
 #define FLAG_ALPHA_TO_ONE (1 << 8)
 #define FLAG_SANITIZE_INF_NAN (1 << 9)
+#define FLAG_SOURCE_PART (1 << 10)
 
 layout(push_constant, std430) uniform Params {
 	ivec4 section;
@@ -41,6 +42,9 @@ layout(push_constant, std430) uniform Params {
 	vec2 octmap_border_size;
 
 	vec4 set_color;
+	// starfall (dynamic resolution), with FLAG_SOURCE_PART: the last source texel read, and the UV of its centre
+	ivec2 source_max;
+	vec2 source_uv_max;
 }
 params;
 
@@ -99,10 +103,12 @@ void main() {
 	vec2 quad_center_uv = clamp(vec2(params.section.xy + gl_GlobalInvocationID.xy + gl_LocalInvocationID.xy - 3.5) / params.section.zw, vec2(0.5 / params.section.zw), vec2(1.0 - 1.5 / params.section.zw));
 	uint dest_index = gl_LocalInvocationID.x * 2 + gl_LocalInvocationID.y * 2 * 16;
 
-	local_cache[dest_index] = textureLod(source_color, quad_center_uv, 0);
-	local_cache[dest_index + 1] = textureLod(source_color, quad_center_uv + vec2(1.0 / params.section.z, 0.0), 0);
-	local_cache[dest_index + 16] = textureLod(source_color, quad_center_uv + vec2(0.0, 1.0 / params.section.w), 0);
-	local_cache[dest_index + 16 + 1] = textureLod(source_color, quad_center_uv + vec2(1.0 / params.section.zw), 0);
+	// starfall (dynamic resolution): reads past the drawn part repeat its edge
+	vec2 source_uv_max = bool(params.flags & FLAG_SOURCE_PART) ? params.source_uv_max : vec2(1.0);
+	local_cache[dest_index] = textureLod(source_color, min(quad_center_uv, source_uv_max), 0);
+	local_cache[dest_index + 1] = textureLod(source_color, min(quad_center_uv + vec2(1.0 / params.section.z, 0.0), source_uv_max), 0);
+	local_cache[dest_index + 16] = textureLod(source_color, min(quad_center_uv + vec2(0.0, 1.0 / params.section.w), source_uv_max), 0);
+	local_cache[dest_index + 16 + 1] = textureLod(source_color, min(quad_center_uv + vec2(1.0 / params.section.zw), source_uv_max), 0);
 
 #ifdef MODE_GLOW
 	if (bool(params.flags & FLAG_GLOW_FIRST_PASS)) {
@@ -212,10 +218,20 @@ void main() {
 		if (bool(params.flags & FLAG_FLIP_Y)) {
 			uv.y = 1.0 - uv.y;
 		}
+		if (bool(params.flags & FLAG_SOURCE_PART)) {
+			// starfall (dynamic resolution): the drawn part stretched over the destination
+			vec2 part_scale = vec2(params.source_max + 1) / vec2(textureSize(source_color, 0));
+			uv = min(((vec2(pos) + 0.5) / vec2(params.section.zw)) * part_scale, params.source_uv_max);
+		}
 		color = textureLod(source_color, uv, 0.0);
 
 	} else {
-		color = texelFetch(source_color, pos + params.section.xy, 0);
+		ivec2 src = pos + params.section.xy;
+		if (bool(params.flags & FLAG_SOURCE_PART)) {
+			// starfall (dynamic resolution): past the drawn part its edge repeats
+			src = min(src, params.source_max);
+		}
+		color = texelFetch(source_color, src, 0);
 
 		if (bool(params.flags & FLAG_FLIP_Y)) {
 			pos.y = params.section.w - pos.y - 1;
@@ -241,7 +257,12 @@ void main() {
 
 #ifdef MODE_SIMPLE_COPY_DEPTH
 
-	vec4 color = texelFetch(source_color, pos + params.section.xy, 0);
+	ivec2 src = pos + params.section.xy;
+	if (bool(params.flags & FLAG_SOURCE_PART)) {
+		// starfall (dynamic resolution): past the drawn part its edge repeats
+		src = min(src, params.source_max);
+	}
+	vec4 color = texelFetch(source_color, src, 0);
 
 	if (bool(params.flags & FLAG_FLIP_Y)) {
 		pos.y = params.section.w - pos.y - 1;

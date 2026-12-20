@@ -99,7 +99,7 @@ layout(push_constant, std430) uniform Params {
 	vec2 NDC_to_view_mul;
 	vec2 NDC_to_view_add;
 
-	vec2 pad2;
+	ivec2 normal_max;
 	float z_near;
 	float z_far;
 
@@ -160,14 +160,15 @@ vec4 calculate_edges(const float p_center_z, const float p_left_z, const float p
 	return clamp((1.3 - edgesLRTB / (p_center_z * 0.040)), 0.0, 1.0);
 }
 
+// starfall (dynamic resolution): normals past the drawn part repeat its edge, as a whole buffer's edge would
 vec3 load_normal(ivec2 p_pos) {
-	vec3 encoded_normal = normalize(imageLoad(source_normal, p_pos).xyz * 2.0 - 1.0);
+	vec3 encoded_normal = normalize(imageLoad(source_normal, min(p_pos, params.normal_max)).xyz * 2.0 - 1.0);
 	encoded_normal.z = -encoded_normal.z;
 	return encoded_normal;
 }
 
 vec3 load_normal(ivec2 p_pos, ivec2 p_offset) {
-	vec3 encoded_normal = normalize(imageLoad(source_normal, p_pos + p_offset).xyz * 2.0 - 1.0);
+	vec3 encoded_normal = normalize(imageLoad(source_normal, min(p_pos + p_offset, params.normal_max)).xyz * 2.0 - 1.0);
 	encoded_normal.z = -encoded_normal.z;
 	return encoded_normal;
 }

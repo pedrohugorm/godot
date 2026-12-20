@@ -98,7 +98,10 @@ layout(push_constant, std430) uniform Params {
 	float scale;
 
 	float depth_scale;
-	uint pad[3];
+	// starfall (dynamic resolution): the drawn part of the buffers (top-left) as a fraction of them.
+	// The filter's step is in the view's UV, and its taps stay inside the part.
+	vec2 part_scale;
+	uint pad;
 }
 params;
 
@@ -110,7 +113,8 @@ void do_filter(inout vec3 color_accum, inout vec3 divisor, vec2 uv, vec2 step, b
 	// Accumulate the other samples:
 	for (int i = 1; i < kernel_size; i++) {
 		// Fetch color and depth for current sample:
-		vec2 offset = uv + kernel[i].y * step;
+		vec2 offset = uv + kernel[i].y * step * params.part_scale;
+		offset = min(offset, params.part_scale - 0.5 / vec2(params.screen_size));
 		vec4 color = texture(source_image, offset);
 
 		if (abs(color.a) < 0.001) {
@@ -136,6 +140,9 @@ void main() {
 
 	if (any(greaterThanEqual(ssC, params.screen_size))) { //too large, do nothing
 		return;
+	}
+	if (any(greaterThanEqual(vec2(ssC), ceil(params.part_scale * vec2(params.screen_size))))) {
+		return; // starfall (dynamic resolution): outside the drawn part
 	}
 
 	vec2 uv = (vec2(ssC) + 0.5) / vec2(params.screen_size);

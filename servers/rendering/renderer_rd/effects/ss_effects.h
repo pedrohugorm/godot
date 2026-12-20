@@ -101,6 +101,11 @@ public:
 		int buffer_height;
 		int half_buffer_width;
 		int half_buffer_height;
+		// starfall (dynamic resolution): the part of the buffers worked this frame
+		int work_buffer_width;
+		int work_buffer_height;
+		int work_half_buffer_width;
+		int work_half_buffer_height;
 	};
 
 	struct SSILSettings {
@@ -110,6 +115,11 @@ public:
 		float normal_rejection = 1.0;
 
 		Size2i full_screen_size;
+		// starfall (dynamic resolution): the textures stay sized from full_screen_size; the work covers work_size
+		// (the drawn part and its apron), and the drawn part is render_scale of the buffer per axis.
+		Size2i work_size;
+		Size2i render_size;
+		Vector2 render_scale = Vector2(1, 1);
 	};
 
 	void ssil_allocate_buffers(Ref<RenderSceneBuffersRD> p_render_buffers, SSILRenderBuffers &p_ssil_buffers, const SSILSettings &p_settings);
@@ -124,6 +134,11 @@ public:
 		int buffer_height;
 		int half_buffer_width;
 		int half_buffer_height;
+		// starfall (dynamic resolution): the part of the buffers worked this frame
+		int work_buffer_width;
+		int work_buffer_height;
+		int work_half_buffer_width;
+		int work_half_buffer_height;
 	};
 
 	struct SSAOSettings {
@@ -135,6 +150,10 @@ public:
 		float sharpness = 0.98;
 
 		Size2i full_screen_size;
+		// starfall (dynamic resolution): as SSILSettings
+		Size2i work_size;
+		Size2i render_size;
+		Vector2 render_scale = Vector2(1, 1);
 	};
 
 	void ssao_allocate_buffers(Ref<RenderSceneBuffersRD> p_render_buffers, SSAORenderBuffers &p_ssao_buffers, const SSAOSettings &p_settings);
@@ -190,7 +209,9 @@ private:
 		float z_near;
 		uint32_t orthogonal;
 		float radius_sq;
-		uint32_t pad[2];
+		// starfall (dynamic resolution): the last depth texel read; past it the edge repeats, so the depth chain
+		// outside the drawn part is what clamping at a whole buffer's edge gives
+		int32_t source_max[2];
 	};
 
 	enum SSEffectsMode {
@@ -252,7 +273,7 @@ private:
 		float NDC_to_view_mul[2];
 		float NDC_to_view_add[2];
 
-		float pad2[2];
+		int32_t normal_max[2]; // starfall (dynamic resolution): the last normal texel inside the drawn part
 		float z_near;
 		float z_far;
 
@@ -352,7 +373,7 @@ private:
 		float NDC_to_view_mul[2];
 		float NDC_to_view_add[2];
 
-		float pad[2];
+		int32_t normal_max[2]; // starfall (dynamic resolution): the last normal texel inside the drawn part
 		float half_screen_pixel_size_x025[2];
 
 		float radius;
@@ -517,7 +538,8 @@ private:
 		float scale;
 
 		float depth_scale;
-		uint32_t pad[3];
+		float part_scale[2]; // starfall (dynamic resolution): see subsurface_scattering.glsl
+		uint32_t pad;
 	};
 
 	struct SubSurfaceScattering {

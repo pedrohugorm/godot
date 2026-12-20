@@ -82,6 +82,10 @@ private:
 
 	// The internal size of the textures we render 3D to in case we render at a lower resolution and upscale
 	Size2i internal_size = Size2i(0, 0);
+	// starfall (dynamic resolution): the part of the internal size this frame's 3D is drawn into, from the top-left
+	// corner; the buffers stay at internal_size, so a change makes nothing again
+	Size2i render_size = Size2i(0, 0);
+	bool dynamic_resolution = false;
 	RSE::ViewportScaling3DMode scaling_3d_mode = RSE::VIEWPORT_SCALING_3D_MODE_OFF;
 	float fsr_sharpness = 0.2f;
 	float texture_mipmap_bias = 0.0f;
@@ -237,6 +241,16 @@ public:
 	_FORCE_INLINE_ RID get_render_target() const { return render_target; }
 	_FORCE_INLINE_ uint32_t get_view_count() const { return view_count; }
 	_FORCE_INLINE_ Size2i get_internal_size() const { return internal_size; }
+	// starfall (dynamic resolution): what this frame draws (<= the internal size), and its share of it per axis
+	_FORCE_INLINE_ Size2i get_render_size() const { return render_size; }
+	_FORCE_INLINE_ Vector2 get_render_scale() const { return Vector2(float(render_size.x) / MAX(internal_size.x, 1), float(render_size.y) / MAX(internal_size.y, 1)); }
+	_FORCE_INLINE_ bool is_render_partial() const { return render_size != internal_size; }
+	// the drawn part plus an apron that passes fill by repeating its edge, so a filter reading past the edge
+	// (SMAA, the upscale's taps, a bilinear blur) reads what clamping at the edge of a whole buffer would give
+	static constexpr int RENDER_APRON = 8;
+	_FORCE_INLINE_ Size2i get_render_apron_size() const { return Size2i(MIN(render_size.x + RENDER_APRON, internal_size.x), MIN(render_size.y + RENDER_APRON, internal_size.y)); }
+	_FORCE_INLINE_ bool is_dynamic_resolution() const { return dynamic_resolution; }
+	virtual void set_dynamic_render_size(bool p_enabled, const Size2i &p_size) override;
 	_FORCE_INLINE_ Size2i get_target_size() const { return target_size; }
 	_FORCE_INLINE_ RSE::ViewportScaling3DMode get_scaling_3d_mode() const { return scaling_3d_mode; }
 	_FORCE_INLINE_ float get_fsr_sharpness() const { return fsr_sharpness; }

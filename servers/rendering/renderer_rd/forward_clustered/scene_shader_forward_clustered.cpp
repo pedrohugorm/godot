@@ -770,7 +770,9 @@ void SceneShaderForwardClustered::init(const String p_defines) {
 		actions.renames["EMISSION"] = "emission";
 		actions.renames["POINT_COORD"] = "point_coord";
 		actions.renames["INSTANCE_CUSTOM"] = "instance_custom";
-		actions.renames["SCREEN_UV"] = "screen_uv";
+		// starfall (dynamic resolution): screen_uv is the buffer UV; SCREEN_UV spans the drawn part, as the
+		// frustum does, so a shader building a position from it gets the right one.
+		actions.renames["SCREEN_UV"] = "(screen_uv / scene_data_block.data.dynres_scale)";
 		actions.renames["DEPTH"] = "gl_FragDepth";
 		actions.renames["FOG"] = "fog";
 		actions.renames["RADIANCE"] = "custom_radiance";
@@ -909,6 +911,7 @@ void SceneShaderForwardClustered::init(const String p_defines) {
 		actions.instance_uniform_index_variable = "instances.data[instance_index_interp].instance_uniforms_ofs";
 
 		actions.check_multiview_samplers = true;
+		actions.dynres_screen_uv = true;
 
 		compiler.initialize(actions);
 	}

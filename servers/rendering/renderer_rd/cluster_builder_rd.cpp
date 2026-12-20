@@ -289,6 +289,8 @@ void ClusterBuilderRD::setup(Size2i p_screen_size, uint32_t p_max_elements, RID 
 
 	cluster_screen_size.width = Math::division_round_up((uint32_t)p_screen_size.width, cluster_size);
 	cluster_screen_size.height = Math::division_round_up((uint32_t)p_screen_size.height, cluster_size);
+	render_size = screen_size;
+	render_cluster_size = cluster_screen_size;
 
 	max_elements_by_type = p_max_elements;
 	if (max_elements_by_type % 32) { // Needs to be aligned to 32.
@@ -412,6 +414,12 @@ void ClusterBuilderRD::setup(Size2i p_screen_size, uint32_t p_max_elements, RID 
 	}
 }
 
+void ClusterBuilderRD::set_render_size(const Size2i &p_render_size) {
+	render_size = Size2i(CLAMP(p_render_size.x, 1, screen_size.x), CLAMP(p_render_size.y, 1, screen_size.y));
+	render_cluster_size.width = Math::division_round_up((uint32_t)render_size.width, cluster_size);
+	render_cluster_size.height = Math::division_round_up((uint32_t)render_size.height, cluster_size);
+}
+
 void ClusterBuilderRD::begin(const Transform3D &p_view_transform, const Projection &p_cam_projection, bool p_flip_y) {
 	view_xform = p_view_transform.affine_inverse();
 	projection = p_cam_projection;
@@ -456,7 +464,7 @@ void ClusterBuilderRD::bake_cluster() {
 			state.screen_to_clusters_shift = Math::get_shift_from_power_of_2(cluster_size);
 			state.screen_to_clusters_shift -= divisor; //screen is smaller, shift one less
 
-			state.cluster_screen_width = cluster_screen_size.x;
+			state.cluster_screen_width = render_cluster_size.x;
 			state.cluster_depth_offset = (render_element_max / 32);
 			state.cluster_data_size = state.cluster_depth_offset + render_element_max;
 
@@ -471,7 +479,13 @@ void ClusterBuilderRD::bake_cluster() {
 
 		// Render elements.
 		{
-			RD::DrawListID draw_list = RD::get_singleton()->draw_list_begin(framebuffer);
+			// starfall (dynamic resolution): the projection maps the frustum onto the drawn part only
+			Rect2 region;
+			if (render_size != screen_size) {
+				uint32_t div_value = 1 << divisor;
+				region = Rect2(0, 0, Math::division_round_up((uint32_t)render_size.x, div_value), Math::division_round_up((uint32_t)render_size.y, div_value));
+			}
+			RD::DrawListID draw_list = RD::get_singleton()->draw_list_begin(framebuffer, RD::DRAW_DEFAULT_ALL, VectorView<Color>(), 1.0f, 0, region);
 			ClusterBuilderSharedDataRD::ClusterRender::PushConstant push_constant = {};
 
 			RD::get_singleton()->draw_list_bind_render_pipeline(draw_list, shared->cluster_render.shader_pipelines[use_msaa ? ClusterBuilderSharedDataRD::ClusterRender::PIPELINE_MSAA : ClusterBuilderSharedDataRD::ClusterRender::PIPELINE_NORMAL]);
@@ -526,8 +540,8 @@ void ClusterBuilderRD::bake_cluster() {
 			ClusterBuilderSharedDataRD::ClusterStore::PushConstant push_constant;
 			push_constant.cluster_render_data_size = render_element_max / 32 + render_element_max;
 			push_constant.max_render_element_count_div_32 = render_element_max / 32;
-			push_constant.cluster_screen_size[0] = cluster_screen_size.x;
-			push_constant.cluster_screen_size[1] = cluster_screen_size.y;
+			push_constant.cluster_screen_size[0] = render_cluster_size.x;
+			push_constant.cluster_screen_size[1] = render_cluster_size.y;
 
 			push_constant.render_element_count_div_32 = Math::division_round_up(render_element_count, 32U);
 			push_constant.max_cluster_element_count_div_32 = max_elements_by_type / 32;
@@ -536,7 +550,7 @@ void ClusterBuilderRD::bake_cluster() {
 
 			RD::get_singleton()->compute_list_set_push_constant(compute_list, &push_constant, sizeof(ClusterBuilderSharedDataRD::ClusterStore::PushConstant));
 
-			RD::get_singleton()->compute_list_dispatch_threads(compute_list, cluster_screen_size.x, cluster_screen_size.y, 1);
+			RD::get_singleton()->compute_list_dispatch_threads(compute_list, render_cluster_size.x, render_cluster_size.y, 1);
 
 			RD::get_singleton()->compute_list_end();
 		}
