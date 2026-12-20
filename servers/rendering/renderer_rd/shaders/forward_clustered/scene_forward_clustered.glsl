@@ -77,6 +77,21 @@ layout(location = 13) in vec4 previous_normal_attrib;
 
 #endif // MOTION_VECTORS
 
+// Cluster pull (a cluster multimesh, RS::multimesh_set_cluster_draw): its corners are read from its own buffer by the
+// index, not fetched as attributes. The index is (slot << 8) | corner; the slot's vec4 at the table (the draw's
+// multimesh offset) holds (instance, first vec4 of the cluster's corners); a corner is 3 vec4: position and its
+// normal (octahedral, snorm16 x2), then uv, colour (unorm8 x4) and one spare, then custom0.
+uint cluster_pull_instance = 0u;
+#if defined(COLOR_USED)
+vec4 color_in;
+#endif
+#ifdef UV_USED
+vec2 uv_in;
+#endif
+#if defined(CUSTOM0_USED)
+vec4 custom0_in;
+#endif
+
 void axis_angle_to_tbn(vec3 axis, float angle, out vec3 tangent, out vec3 binormal, out vec3 normal) {
 	float c = cos(angle);
 	float s = sin(angle);
@@ -235,7 +250,7 @@ void vertex_shader(vec3 vertex_input,
 		out vec4 screen_pos) {
 	vec4 instance_custom = vec4(0.0);
 #if defined(COLOR_USED)
-	color_interp = color_attrib;
+	color_interp = color_in;
 #endif
 
 	mat4 inv_view_matrix = transpose(mat4(scene_data.inv_view_matrix[0],
@@ -311,7 +326,7 @@ void vertex_shader(vec3 vertex_input,
 
 #else
 		uint stride = multimesh_stride();
-		uint offset = stride * (INSTANCE_INDEX + multimesh_offset);
+		uint offset = stride * ((sc_cluster_pull() ? cluster_pull_instance : INSTANCE_INDEX) + multimesh_offset);
 
 		if (sc_multimesh_format_2d()) {
 			matrix = mat4(transforms.data[offset + 0], transforms.data[offset + 1], vec4(0.0, 0.0, 1.0, 0.0), vec4(0.0, 0.0, 0.0, 1.0));
@@ -357,7 +372,7 @@ void vertex_shader(vec3 vertex_input,
 #endif
 
 #ifdef UV_USED
-	uv_interp = uv_attrib;
+	uv_interp = uv_in;
 #endif
 
 #if defined(UV2_USED) || defined(USE_LIGHTMAP)
@@ -766,6 +781,27 @@ void _unpack_vertex_attributes(vec4 p_vertex_in, vec3 p_compressed_aabb_position
 #endif
 }
 
+// A pulled corner's position and normal (the cluster pull's first vec4); a tangent made square to the normal.
+void _unpack_cluster_corner(vec4 p_corner,
+#if defined(NORMAL_USED) || defined(TANGENT_USED)
+#ifdef NORMAL_USED
+		out vec3 r_normal,
+#endif
+		out vec3 r_tangent,
+		out vec3 r_binormal,
+#endif
+		out vec3 r_vertex) {
+	r_vertex = p_corner.xyz;
+#if defined(NORMAL_USED) || defined(TANGENT_USED)
+	vec3 n = oct_to_vec3(unpackSnorm2x16(floatBitsToUint(p_corner.w)));
+#ifdef NORMAL_USED
+	r_normal = n;
+#endif
+	r_tangent = normalize(cross(n, abs(n.y) < 0.99 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0)));
+	r_binormal = cross(n, r_tangent);
+#endif
+}
+
 void main() {
 	uint instance_index = draw_call.instance_index;
 	if (!sc_multimesh()) {
@@ -773,6 +809,39 @@ void main() {
 	}
 
 	instance_index_interp = instance_index;
+
+#if defined(COLOR_USED)
+	color_in = color_attrib;
+#endif
+#ifdef UV_USED
+	uv_in = uv_attrib;
+#endif
+#if defined(CUSTOM0_USED)
+	custom0_in = custom0_attrib;
+#endif
+	// a cluster multimesh's draw carries its slot table's place where a multimesh's offset goes; its transforms start at 0
+	uint multimesh_current_offset = draw_call.multimesh_motion_vectors_current_offset;
+	uint multimesh_previous_offset = draw_call.multimesh_motion_vectors_previous_offset;
+	vec4 cluster_corner = vec4(0.0);
+	if (sc_cluster_pull()) {
+		uint pull_index = uint(gl_VertexIndex);
+		uvec4 slot = floatBitsToUint(transforms.data[multimesh_current_offset + (pull_index >> 8u)]);
+		cluster_pull_instance = slot.x;
+		uint corner = slot.y + (pull_index & 255u) * 3u;
+		cluster_corner = transforms.data[corner];
+		vec4 more = transforms.data[corner + 1u];
+#if defined(COLOR_USED)
+		color_in = unpackUnorm4x8(floatBitsToUint(more.z));
+#endif
+#ifdef UV_USED
+		uv_in = more.xy;
+#endif
+#if defined(CUSTOM0_USED)
+		custom0_in = transforms.data[corner + 2u];
+#endif
+		multimesh_current_offset = 0u;
+		multimesh_previous_offset = 0u;
+	}
 
 #ifdef MOTION_VECTORS
 	// Previous vertex.
@@ -785,20 +854,32 @@ void main() {
 	vec3 prev_binormal;
 #endif
 
-	_unpack_vertex_attributes(
-			previous_vertex_attrib,
-			instances.data[instance_index].compressed_aabb_position_pad.xyz,
-			instances.data[instance_index].compressed_aabb_size_pad.xyz,
+	if (sc_cluster_pull()) {
+		_unpack_cluster_corner(cluster_corner,
+#if defined(NORMAL_USED) || defined(TANGENT_USED)
+#ifdef NORMAL_USED
+				prev_normal,
+#endif
+				prev_tangent,
+				prev_binormal,
+#endif
+				prev_vertex);
+	} else {
+		_unpack_vertex_attributes(
+				previous_vertex_attrib,
+				instances.data[instance_index].compressed_aabb_position_pad.xyz,
+				instances.data[instance_index].compressed_aabb_size_pad.xyz,
 
 #if defined(NORMAL_USED) || defined(TANGENT_USED)
-			previous_normal_attrib,
+				previous_normal_attrib,
 #ifdef NORMAL_USED
-			prev_normal,
+				prev_normal,
 #endif
-			prev_tangent,
-			prev_binormal,
+				prev_tangent,
+				prev_binormal,
 #endif
-			prev_vertex);
+				prev_vertex);
+	}
 
 	global_time = scene_data_block.prev_data.time;
 	vertex_shader(prev_vertex,
@@ -809,7 +890,7 @@ void main() {
 			prev_tangent,
 			prev_binormal,
 #endif
-			instance_index, draw_call.multimesh_motion_vectors_previous_offset, scene_data_block.prev_data, instances.data[instance_index].prev_transform,
+			instance_index, multimesh_previous_offset, scene_data_block.prev_data, instances.data[instance_index].prev_transform,
 #ifdef USE_DOUBLE_PRECISION
 			instances.data[instance_index].prev_model_precision.xyz,
 #endif
@@ -828,19 +909,31 @@ void main() {
 	vec3 binormal;
 #endif
 
-	_unpack_vertex_attributes(
-			vertex_angle_attrib,
-			instances.data[instance_index].compressed_aabb_position_pad.xyz,
-			instances.data[instance_index].compressed_aabb_size_pad.xyz,
+	if (sc_cluster_pull()) {
+		_unpack_cluster_corner(cluster_corner,
 #if defined(NORMAL_USED) || defined(TANGENT_USED)
-			axis_tangent_attrib,
 #ifdef NORMAL_USED
-			normal,
+				normal,
 #endif
-			tangent,
-			binormal,
+				tangent,
+				binormal,
 #endif
-			vertex);
+				vertex);
+	} else {
+		_unpack_vertex_attributes(
+				vertex_angle_attrib,
+				instances.data[instance_index].compressed_aabb_position_pad.xyz,
+				instances.data[instance_index].compressed_aabb_size_pad.xyz,
+#if defined(NORMAL_USED) || defined(TANGENT_USED)
+				axis_tangent_attrib,
+#ifdef NORMAL_USED
+				normal,
+#endif
+				tangent,
+				binormal,
+#endif
+				vertex);
+	}
 
 	// Current vertex.
 	global_time = scene_data_block.data.time;
@@ -852,7 +945,7 @@ void main() {
 			tangent,
 			binormal,
 #endif
-			instance_index, draw_call.multimesh_motion_vectors_current_offset, scene_data_block.data, instances.data[instance_index].transform,
+			instance_index, multimesh_current_offset, scene_data_block.data, instances.data[instance_index].transform,
 #ifdef USE_DOUBLE_PRECISION
 			instances.data[instance_index].model_precision.xyz,
 #endif

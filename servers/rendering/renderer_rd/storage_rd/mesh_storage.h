@@ -257,6 +257,14 @@ private:
 		RID uniform_set_2d;
 		RID command_buffer; //used if indirect setting is used
 
+		// Starfall cluster pull (multimesh_set_cluster_draw): the buffer set 2 reads instead of `buffer` (transforms from
+		// 0, then the slot table at cluster_table, then the corners), the index array of (slot << 8) | corner, and one
+		// indexed indirect command per surface, written by the game or its compute pass.
+		RID cluster_buffer;
+		RID cluster_index_array;
+		RID cluster_command_buffer;
+		uint32_t cluster_table = 0;
+
 		bool dirty = false;
 		MultiMesh *dirty_list = nullptr;
 
@@ -694,6 +702,25 @@ public:
 	bool _multimesh_uses_motion_vectors_offsets(RID p_multimesh);
 	bool _multimesh_uses_motion_vectors(RID p_multimesh);
 
+	virtual void multimesh_set_cluster_draw(RID p_multimesh, RID p_buffer, RID p_index_array, RID p_command_buffer, uint32_t p_table) override;
+
+	/// A cluster multimesh's index array, command buffer and slot table offset; false for any other.
+	_FORCE_INLINE_ bool multimesh_get_cluster_draw(RID p_multimesh, RID &r_index_array, RID &r_command_buffer, uint32_t &r_table) const {
+		MultiMesh *multimesh = multimesh_owner.get_or_null(p_multimesh);
+		if (multimesh == nullptr || !multimesh->cluster_index_array.is_valid()) {
+			return false;
+		}
+		r_index_array = multimesh->cluster_index_array;
+		r_command_buffer = multimesh->cluster_command_buffer;
+		r_table = multimesh->cluster_table;
+		return true;
+	}
+
+	/// The vertex array a cluster draw binds: every attribute the shader takes from the default buffers, stride 0, as a
+	/// surface that has none of them (the corners are pulled from the cluster buffer).
+	void cluster_get_vertex_array_and_format(uint64_t p_input_mask, bool p_input_motion_vectors, RID &r_vertex_array_rd, RD::VertexFormatID &r_vertex_format);
+	HashMap<uint64_t, Pair<RID, RD::VertexFormatID>> cluster_vertex_arrays;
+
 	_FORCE_INLINE_ bool multimesh_uses_indirect(RID p_multimesh) const {
 		MultiMesh *multimesh = multimesh_owner.get_or_null(p_multimesh);
 		ERR_FAIL_NULL_V(multimesh, false);
@@ -733,14 +760,15 @@ public:
 			return RID();
 		}
 		if (!multimesh->uniform_set_3d.is_valid()) {
-			if (!multimesh->buffer.is_valid()) {
+			RID buffer = multimesh->cluster_buffer.is_valid() ? multimesh->cluster_buffer : multimesh->buffer;
+			if (!buffer.is_valid()) {
 				return RID();
 			}
 			Vector<RD::Uniform> uniforms;
 			RD::Uniform u;
 			u.uniform_type = RD::UNIFORM_TYPE_STORAGE_BUFFER;
 			u.binding = 0;
-			u.append_id(multimesh->buffer);
+			u.append_id(buffer);
 			uniforms.push_back(u);
 			multimesh->uniform_set_3d = RD::get_singleton()->uniform_set_create(uniforms, p_shader, p_set);
 		}

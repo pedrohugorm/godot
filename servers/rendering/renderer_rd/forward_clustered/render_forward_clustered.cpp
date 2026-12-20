@@ -423,6 +423,12 @@ void RenderForwardClustered::_render_list_template(RenderingDevice::DrawListID p
 		pipeline_specialization.multimesh_format_2d = bool(surf->owner->base_flags & INSTANCE_DATA_FLAG_MULTIMESH_FORMAT_2D);
 		pipeline_specialization.multimesh_has_color = bool(surf->owner->base_flags & INSTANCE_DATA_FLAG_MULTIMESH_HAS_COLOR);
 		pipeline_specialization.multimesh_has_custom_data = bool(surf->owner->base_flags & INSTANCE_DATA_FLAG_MULTIMESH_HAS_CUSTOM_DATA);
+		// Starfall: a cluster multimesh pulls its corners by the index from its buffer, drawn by its own commands
+		RID cluster_index_array;
+		RID cluster_commands;
+		uint32_t cluster_table = 0;
+		const bool cluster = (surf->owner->base_flags & INSTANCE_DATA_FLAG_MULTIMESH) && mesh_storage->multimesh_get_cluster_draw(surf->owner->data->base, cluster_index_array, cluster_commands, cluster_table);
+		pipeline_specialization.cluster_pull = cluster;
 
 		if constexpr (p_pass_mode == PASS_MODE_COLOR) {
 			pipeline_specialization.use_light_soft_shadows = element_info.uses_softshadow;
@@ -500,7 +506,9 @@ void RenderForwardClustered::_render_list_template(RenderingDevice::DrawListID p
 			RD::VertexFormatID vertex_format = -1;
 			bool pipeline_motion_vectors = pipeline_key.color_pass_flags & SceneShaderForwardClustered::PIPELINE_COLOR_PASS_FLAG_MOTION_VECTORS;
 			uint64_t input_mask = shader->get_vertex_input_mask(pipeline_key.version, pipeline_key.color_pass_flags, pipeline_key.ubershader);
-			if (surf->owner->mesh_instance.is_valid()) {
+			if (cluster) {
+				mesh_storage->cluster_get_vertex_array_and_format(input_mask, pipeline_motion_vectors, vertex_array_rd, vertex_format);
+			} else if (surf->owner->mesh_instance.is_valid()) {
 				mesh_storage->mesh_instance_surface_get_vertex_arrays_and_format(surf->owner->mesh_instance, surf->surface_index, input_mask, pipeline_motion_vectors, emulate_point_size, vertex_array_rd, vertex_format);
 			} else {
 				mesh_storage->mesh_surface_get_vertex_arrays_and_format(mesh_surface, input_mask, pipeline_motion_vectors, emulate_point_size, vertex_array_rd, vertex_format);
@@ -539,7 +547,7 @@ void RenderForwardClustered::_render_list_template(RenderingDevice::DrawListID p
 
 		if (pipeline_valid) {
 			if (!emulate_point_size) {
-				index_array_rd = mesh_storage->mesh_surface_get_index_array(mesh_surface, element_info.lod_index);
+				index_array_rd = cluster ? cluster_index_array : mesh_storage->mesh_surface_get_index_array(mesh_surface, element_info.lod_index);
 			} else {
 				index_array_rd = RID();
 			}
@@ -582,6 +590,11 @@ void RenderForwardClustered::_render_list_template(RenderingDevice::DrawListID p
 				push_constant.multimesh_motion_vectors_current_offset = 0;
 				push_constant.multimesh_motion_vectors_previous_offset = 0;
 			}
+			if (cluster) {
+				// where its slot table starts in its buffer (the shader's multimesh offset is then 0)
+				push_constant.multimesh_motion_vectors_current_offset = cluster_table;
+				push_constant.multimesh_motion_vectors_previous_offset = cluster_table;
+			}
 
 			size_t push_constant_size = 0;
 			if (pipeline_key.ubershader) {
@@ -607,6 +620,9 @@ void RenderForwardClustered::_render_list_template(RenderingDevice::DrawListID p
 					WARN_PRINT("Indirect draws are not supported when emulating point size.");
 				}
 				RD::get_singleton()->draw_list_draw(draw_list, false, mesh_storage->mesh_surface_get_vertex_count(mesh_surface), instance_count * 6);
+			} else if (cluster) {
+				// one indexed command a surface (its material bin): index count, 1, first index, 0, 0
+				RD::get_singleton()->draw_list_draw_indirect(draw_list, true, cluster_commands, surf->surface_index * sizeof(uint32_t) * 5, 1, 0);
 			} else if (indirect) {
 				RD::get_singleton()->draw_list_draw_indirect(draw_list, index_array_rd.is_valid(), mesh_storage->_multimesh_get_command_buffer_rd_rid(surf->owner->data->base), surf->surface_index * sizeof(uint32_t) * mesh_storage->INDIRECT_MULTIMESH_COMMAND_STRIDE, 1, 0);
 			} else {

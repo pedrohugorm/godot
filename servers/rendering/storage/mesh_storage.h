@@ -140,6 +140,9 @@ public:
 	virtual void multimesh_set_custom_aabb(RID p_multimesh, const AABB &p_aabb);
 	virtual AABB multimesh_get_custom_aabb(RID p_multimesh) const;
 
+	// Starfall: a cluster multimesh (its corners pulled from p_buffer by the index): the RD renderer's alone.
+	virtual void multimesh_set_cluster_draw(RID p_multimesh, RID p_buffer, RID p_index_array, RID p_command_buffer, uint32_t p_table) {}
+
 	virtual RID multimesh_get_mesh(RID p_multimesh) const;
 
 	virtual Transform3D multimesh_instance_get_transform(RID p_multimesh, int p_index) const;

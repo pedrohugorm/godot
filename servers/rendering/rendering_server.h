@@ -266,6 +266,10 @@ public:
 
 	virtual void multimesh_set_custom_aabb(RID p_mesh, const AABB &p_aabb) = 0;
 	virtual AABB multimesh_get_custom_aabb(RID p_mesh) const = 0;
+	// Starfall: draw the multimesh's surfaces from p_buffer (its transforms, then the slot table at p_table vec4s, then
+	// the corners) by the index array of (slot << 8) | corner, one indexed indirect command a surface in p_command_buffer
+	// (RenderingDevice ids; all invalid: drawn as any multimesh again). Forward+ only.
+	virtual void multimesh_set_cluster_draw(RID p_multimesh, RID p_buffer, RID p_index_array, RID p_command_buffer, uint32_t p_table) = 0;
 
 	virtual Transform3D multimesh_instance_get_transform(RID p_multimesh, int p_index) const = 0;
 	virtual Transform2D multimesh_instance_get_transform_2d(RID p_multimesh, int p_index) const = 0;

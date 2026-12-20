@@ -2228,6 +2228,52 @@ void MeshStorage::_multimesh_set_custom_aabb(RID p_multimesh, const AABB &p_aabb
 	multimesh->dependency.changed_notify(Dependency::DEPENDENCY_CHANGED_AABB);
 }
 
+void MeshStorage::multimesh_set_cluster_draw(RID p_multimesh, RID p_buffer, RID p_index_array, RID p_command_buffer, uint32_t p_table) {
+	MultiMesh *multimesh = multimesh_owner.get_or_null(p_multimesh);
+	ERR_FAIL_NULL(multimesh);
+	ERR_FAIL_COND_MSG(p_index_array.is_valid() != p_command_buffer.is_valid(), "A cluster draw needs both its index array and its commands.");
+	if (multimesh->cluster_buffer != p_buffer) {
+		// set 2 reads the cluster buffer: made again for the new one
+		if (multimesh->uniform_set_3d.is_valid() && RD::get_singleton()->uniform_set_is_valid(multimesh->uniform_set_3d)) {
+			RD::get_singleton()->free_rid(multimesh->uniform_set_3d);
+		}
+		multimesh->uniform_set_3d = RID();
+	}
+	multimesh->cluster_buffer = p_buffer;
+	multimesh->cluster_index_array = p_index_array;
+	multimesh->cluster_command_buffer = p_command_buffer;
+	multimesh->cluster_table = p_table;
+	multimesh->dependency.changed_notify(Dependency::DEPENDENCY_CHANGED_MULTIMESH);
+}
+
+void MeshStorage::cluster_get_vertex_array_and_format(uint64_t p_input_mask, bool p_input_motion_vectors, RID &r_vertex_array_rd, RD::VertexFormatID &r_vertex_format) {
+	uint64_t key = p_input_mask | (p_input_motion_vectors ? (1ULL << 63) : 0);
+	if (const Pair<RID, RD::VertexFormatID> *found = cluster_vertex_arrays.getptr(key)) {
+		r_vertex_array_rd = found->first;
+		r_vertex_format = found->second;
+		return;
+	}
+	uint32_t position_stride = 0;
+	RD::VertexFormatID format = _mesh_surface_generate_vertex_format(0, p_input_mask, false, p_input_motion_vectors, false, position_stride);
+	Vector<RID> buffers;
+	Vector<uint64_t> offsets;
+	for (int i = 0; i < RSE::ARRAY_INDEX; i++) {
+		if (!(p_input_mask & (1ULL << i))) {
+			continue;
+		}
+		buffers.push_back(mesh_default_rd_buffers[i]);
+		offsets.push_back(0);
+		if (p_input_motion_vectors && (i == RSE::ARRAY_VERTEX || i == RSE::ARRAY_NORMAL || i == RSE::ARRAY_TANGENT)) {
+			buffers.push_back(mesh_default_rd_buffers[i]);
+			offsets.push_back(0);
+		}
+	}
+	RID array = RD::get_singleton()->vertex_array_create(1, format, buffers, offsets);
+	cluster_vertex_arrays.insert(key, Pair<RID, RD::VertexFormatID>(array, format));
+	r_vertex_array_rd = array;
+	r_vertex_format = format;
+}
+
 AABB MeshStorage::_multimesh_get_custom_aabb(RID p_multimesh) const {
 	MultiMesh *multimesh = multimesh_owner.get_or_null(p_multimesh);
 	ERR_FAIL_NULL_V(multimesh, AABB());

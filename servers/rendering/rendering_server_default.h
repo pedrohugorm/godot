@@ -437,6 +437,7 @@ public:
 
 	FUNC2(multimesh_set_custom_aabb, RID, const AABB &)
 	FUNC1RC(AABB, multimesh_get_custom_aabb, RID)
+	FUNC5(multimesh_set_cluster_draw, RID, RID, RID, RID, uint32_t)
 
 	FUNC1RC(RID, multimesh_get_mesh, RID)
 	FUNC1RC(AABB, multimesh_get_aabb, RID)
