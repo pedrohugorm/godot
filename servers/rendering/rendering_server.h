@@ -984,6 +984,7 @@ public:
 	virtual uint64_t get_rendering_info(RSE::RenderingInfo p_info) = 0;
 	// starfall: present times since the count given (servers/rendering/present_times.h): [count, t, t, ...]
 	PackedFloat64Array get_present_times(uint64_t p_since) const;
+	double get_gpu_busy_time() const;
 	virtual String get_video_adapter_name() const = 0;
 	virtual String get_video_adapter_vendor() const = 0;
 	virtual RenderingDeviceEnums::DeviceType get_video_adapter_type() const = 0;

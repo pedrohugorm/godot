@@ -54,6 +54,7 @@
 #include "drivers/metal/pixel_formats.h"
 #include "drivers/metal/rendering_device_driver_metal3.h"
 #include "drivers/metal/rendering_shader_container_metal.h"
+#include "servers/rendering/gpu_busy.h"
 
 #include <algorithm>
 
@@ -139,6 +140,10 @@ void MDCommandBuffer::commit() {
 			_frame_state.rs->commit();
 		}
 	}
+	// starfall: the GPU's busy time, from the buffer's own start and end (servers/rendering/gpu_busy.h)
+	commandBuffer->addCompletedHandler([](MTL::CommandBuffer *p_cb) {
+		GpuBusy::record(p_cb->GPUStartTime(), p_cb->GPUEndTime());
+	});
 	commandBuffer->commit();
 	commandBuffer.reset();
 	state_begin = false;

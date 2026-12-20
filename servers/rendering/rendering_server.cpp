@@ -36,9 +36,15 @@
 #include "core/object/class_db.h"
 #include "core/os/os.h"
 #include "core/variant/typed_array.h"
+#include "servers/rendering/gpu_busy.h"
 #include "servers/rendering/present_times.h"
 #include "servers/rendering/rendering_device.h"
 #include "servers/rendering/rendering_server_types.h"
+
+double RenderingServer::get_gpu_busy_time() const {
+	// seconds the GPU spent on the frames' command buffers since start (0 where the driver reports none)
+	return GpuBusy::total();
+}
 
 PackedFloat64Array RenderingServer::get_present_times(uint64_t p_since) const {
 	// the first entry is the count written so far, to pass back next time; then each present since (at most the ring)
@@ -3532,6 +3538,7 @@ void RenderingServer::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("has_changed"), &RenderingServer::has_changed);
 	ClassDB::bind_method(D_METHOD("get_rendering_info", "info"), &RenderingServer::get_rendering_info);
 	ClassDB::bind_method(D_METHOD("get_present_times", "since"), &RenderingServer::get_present_times);
+	ClassDB::bind_method(D_METHOD("get_gpu_busy_time"), &RenderingServer::get_gpu_busy_time);
 	ClassDB::bind_method(D_METHOD("get_video_adapter_name"), &RenderingServer::get_video_adapter_name);
 	ClassDB::bind_method(D_METHOD("get_video_adapter_vendor"), &RenderingServer::get_video_adapter_vendor);
 	ClassDB::bind_method(D_METHOD("get_video_adapter_type"), &RenderingServer::get_video_adapter_type);
