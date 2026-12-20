@@ -621,17 +621,26 @@ void RenderForwardClustered::_render_list_template(RenderingDevice::DrawListID p
 				}
 				RD::get_singleton()->draw_list_draw(draw_list, false, mesh_storage->mesh_surface_get_vertex_count(mesh_surface), instance_count * 6);
 			} else if (cluster) {
-				// an indexed command (index count, 1, first index, 0, 0) a view of the cut: the camera's first, then each
-				// directional cascade's, with its own copies and level of detail. A camera pass draws the camera's, a
-				// cascade its own, any other shadow (omni, spot) all of them
+				// an indexed command (index count, 1, first index, 0, 0) a view of the cut: the camera's early and late,
+				// then each directional cascade's, with its own copies and level of detail. The depth prepass draws the
+				// camera's early (what last frame's depth did not hide), the late draw after it the late (what it hid and
+				// this frame's early depth does not), the color pass both; a cascade draws its own, any other shadow
+				// (omni, spot) all of them
 				const bool shadow = p_pass_mode == PASS_MODE_SHADOW || p_pass_mode == PASS_MODE_SHADOW_DP;
-				const uint32_t view = shadow ? p_params->cluster_view : 0;
-				const uint32_t stride = sizeof(uint32_t) * 5;
-				if (view == CLUSTER_VIEW_ALL) {
-					RD::get_singleton()->draw_list_draw_indirect(draw_list, true, cluster_commands, 0, CLUSTER_VIEWS, stride);
-				} else {
-					RD::get_singleton()->draw_list_draw_indirect(draw_list, true, cluster_commands, MIN(view, (uint32_t)CLUSTER_VIEWS - 1) * stride, 1, stride);
+				const bool prepass = p_pass_mode == PASS_MODE_DEPTH || p_pass_mode == PASS_MODE_DEPTH_NORMAL_ROUGHNESS || p_pass_mode == PASS_MODE_DEPTH_NORMAL_ROUGHNESS_VOXEL_GI;
+				uint32_t first = 0;
+				uint32_t count = 2;
+				if (shadow) {
+					first = p_params->cluster_view == CLUSTER_VIEW_ALL ? 0 : MIN(p_params->cluster_view, (uint32_t)CLUSTER_VIEWS - 1);
+					count = p_params->cluster_view == CLUSTER_VIEW_ALL ? CLUSTER_VIEWS : 1;
+				} else if (p_params->cluster_view == CLUSTER_VIEW_LATE) {
+					first = CLUSTER_VIEW_LATE;
+					count = 1;
+				} else if (prepass) {
+					count = 1;
 				}
+				const uint32_t stride = sizeof(uint32_t) * 5;
+				RD::get_singleton()->draw_list_draw_indirect(draw_list, true, cluster_commands, first * stride, count, stride);
 			} else if (indirect) {
 				RD::get_singleton()->draw_list_draw_indirect(draw_list, index_array_rd.is_valid(), mesh_storage->_multimesh_get_command_buffer_rd_rid(surf->owner->data->base), surf->surface_index * sizeof(uint32_t) * mesh_storage->INDIRECT_MULTIMESH_COMMAND_STRIDE, 1, 0);
 			} else {
@@ -701,6 +710,33 @@ void RenderForwardClustered::_render_list(RenderingDevice::DrawListID p_draw_lis
 		default: {
 			// Unknown pass mode.
 		} break;
+	}
+}
+
+void RenderForwardClustered::_render_cluster_late(RenderListParameters *p_params, RID p_framebuffer, const Rect2 &p_region) {
+	RendererRD::MeshStorage *mesh_storage = RendererRD::MeshStorage::get_singleton();
+	RD::DrawListID draw_list = RD::INVALID_ID;
+	RD::FramebufferFormatID fb_format = RD::get_singleton()->framebuffer_get_format(p_framebuffer);
+	p_params->framebuffer_format = fb_format;
+	p_params->cluster_view = CLUSTER_VIEW_LATE;
+	for (int i = 0; i < p_params->element_count; i++) {
+		GeometryInstanceSurfaceDataCache *surf = p_params->elements[i];
+		RID index_array;
+		RID commands;
+		uint32_t table = 0;
+		if (!(surf->owner->base_flags & INSTANCE_DATA_FLAG_MULTIMESH) || !mesh_storage->multimesh_get_cluster_draw(surf->owner->data->base, index_array, commands, table)) {
+			continue;
+		}
+		if (draw_list == RD::INVALID_ID) {
+			RD::get_singleton()->draw_command_begin_label("Render Cluster Late Depth");
+			draw_list = RD::get_singleton()->draw_list_begin(p_framebuffer, RD::DRAW_DEFAULT_ALL, Vector<Color>(), 0.0f, 0u, p_region);
+		}
+		// one element at a time, at its place in the list: its instance data is found by that place
+		_render_list(draw_list, fb_format, p_params, i, i + 1);
+	}
+	if (draw_list != RD::INVALID_ID) {
+		RD::get_singleton()->draw_list_end();
+		RD::get_singleton()->draw_command_end_label();
 	}
 }
 
@@ -2171,6 +2207,9 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 
 	bool using_ssao = depth_pre_pass && !is_reflection_probe && p_render_data->environment.is_valid() && environment_get_ssao_enabled(p_render_data->environment);
 
+	// Starfall: the depth prepass's, for the cluster multimeshes' late view after the pre-opaque effects
+	RID depth_rp_uniform_set;
+
 	if (depth_pre_pass) { //depth pre pass
 		bool needs_pre_resolve = _needs_post_prepass_render(p_render_data, using_sdfgi || using_voxelgi);
 		if (needs_pre_resolve) {
@@ -2189,6 +2228,7 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 		RD::get_singleton()->draw_command_begin_label("Render Depth Pre-Pass");
 
 		RID rp_uniform_set = _setup_render_pass_uniform_set(RENDER_LIST_OPAQUE, nullptr, RID(), samplers, depth_prepass_uniform_buffer_index);
+		depth_rp_uniform_set = rp_uniform_set;
 
 		bool finish_depth = using_ssao || using_ssil || using_sdfgi || using_voxelgi || ce_pre_opaque_resolved_depth || ce_post_opaque_resolved_depth;
 		RenderListParameters render_list_params(render_list[RENDER_LIST_OPAQUE].elements.ptr(), render_list[RENDER_LIST_OPAQUE].element_info.ptr(), render_list[RENDER_LIST_OPAQUE].elements.size(), reverse_cull, depth_pass_mode, 0, rb_data.is_null(), p_render_data->directional_light_soft_shadows, rp_uniform_set, get_debug_draw_mode() == RSE::VIEWPORT_DEBUG_DRAW_WIREFRAME, Vector2(), p_render_data->scene_data->lod_distance_multiplier, p_render_data->scene_data->screen_mesh_lod_threshold, p_render_data->scene_data->view_count, 0, base_specialization);
@@ -2225,6 +2265,15 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 
 		RENDER_TIMESTAMP("Process Pre Opaque Compositor Effects");
 		_process_compositor_effects(RSE::COMPOSITOR_EFFECT_CALLBACK_TYPE_PRE_OPAQUE, p_render_data);
+	}
+
+	// Starfall: the cluster multimeshes' late view (cut by the game in a pre-opaque effect against the early depth) into
+	// the depth, so everything after reads it whole. With MSAA the late view is not drawn here (the game culls nothing
+	// by depth there: the main view runs without MSAA)
+	if (depth_pre_pass && !use_msaa && depth_rp_uniform_set.is_valid()) {
+		RENDER_TIMESTAMP("Render Cluster Late Depth");
+		RenderListParameters late_params(render_list[RENDER_LIST_OPAQUE].elements.ptr(), render_list[RENDER_LIST_OPAQUE].element_info.ptr(), render_list[RENDER_LIST_OPAQUE].elements.size(), reverse_cull, depth_pass_mode, 0, rb_data.is_null(), p_render_data->directional_light_soft_shadows, depth_rp_uniform_set, get_debug_draw_mode() == RSE::VIEWPORT_DEBUG_DRAW_WIREFRAME, Vector2(), p_render_data->scene_data->lod_distance_multiplier, p_render_data->scene_data->screen_mesh_lod_threshold, p_render_data->scene_data->view_count, 0, base_specialization);
+		_render_cluster_late(&late_params, depth_framebuffer, p_render_data->render_region);
 	}
 
 	RID normal_roughness_views[RendererSceneRender::MAX_RENDER_VIEWS];
@@ -2684,9 +2733,9 @@ void RenderForwardClustered::_render_shadow_pass(RID p_light, RID p_shadow_atlas
 	Projection light_projection;
 	Transform3D light_transform;
 
-	// Starfall: a cluster multimesh's cut has a view per directional cascade (1 + the split), its own copies and level of
-	// detail; any other shadow draws every view
-	shadow_cluster_view = light_storage->light_get_type(base) == RSE::LIGHT_DIRECTIONAL ? 1 + p_pass : CLUSTER_VIEW_ALL;
+	// Starfall: a cluster multimesh's cut has a view per directional cascade (after the camera's two, by the split), its own
+	// copies and level of detail; any other shadow draws every view
+	shadow_cluster_view = light_storage->light_get_type(base) == RSE::LIGHT_DIRECTIONAL ? CLUSTER_VIEW_CASCADE + p_pass : CLUSTER_VIEW_ALL;
 
 	if (light_storage->light_get_type(base) == RSE::LIGHT_DIRECTIONAL) {
 		//set pssm stuff

@@ -60,10 +60,15 @@ namespace RendererSceneRenderImplementation {
 class RenderForwardClustered : public RendererSceneRenderRD {
 	friend SceneShaderForwardClustered;
 
-	// Starfall: a cluster multimesh's cut views, each one indexed command (5 uints): the camera's, then up to four
-	// directional cascades'
+	// Starfall: a cluster multimesh's cut views, each one indexed command (5 uints): the camera's early (what last
+	// frame's depth did not hide), the camera's late (what it hid and this frame's early depth does not, cut after the
+	// depth prepass by the multimesh's late callback), then up to four directional cascades'
 	enum {
-		CLUSTER_VIEWS = 5,
+		CLUSTER_VIEWS = 6,
+		CLUSTER_VIEW_EARLY = 0,
+		CLUSTER_VIEW_LATE = 1,
+		CLUSTER_VIEW_CASCADE = 2,
+		CLUSTER_VIEW_CAMERA = 0xFE, // early and late
 		CLUSTER_VIEW_ALL = 0xFF,
 	};
 
@@ -482,6 +487,11 @@ private:
 
 	static_assert(std::is_trivially_destructible_v<RenderElementInfo>);
 	static_assert(std::is_trivially_constructible_v<RenderElementInfo>);
+
+	// Starfall: after the depth prepass and the pre-opaque compositor effects (where the game cuts each cluster
+	// multimesh's late view against this frame's early depth), the late view of every cluster multimesh in the opaque
+	// list drawn into the depth, before anything reads it (SSAO, SSIL, the opaque pass)
+	void _render_cluster_late(RenderListParameters *p_params, RID p_framebuffer, const Rect2 &p_region);
 
 	template <PassMode p_pass_mode, uint32_t p_color_pass_flags = 0>
 	_FORCE_INLINE_ void _render_list_template(RenderingDevice::DrawListID p_draw_list, RenderingDevice::FramebufferFormatID p_framebuffer_Format, RenderListParameters *p_params, uint32_t p_from_element, uint32_t p_to_element);
