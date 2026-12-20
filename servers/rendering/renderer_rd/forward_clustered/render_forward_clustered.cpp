@@ -621,11 +621,17 @@ void RenderForwardClustered::_render_list_template(RenderingDevice::DrawListID p
 				}
 				RD::get_singleton()->draw_list_draw(draw_list, false, mesh_storage->mesh_surface_get_vertex_count(mesh_surface), instance_count * 6);
 			} else if (cluster) {
-				// two indexed commands (index count, 1, first index, 0, 0): what the camera sees, at the index buffer's
-				// front, and what only a shadow needs (out of the camera's view, or hidden), at its back. A shadow pass
-				// draws both, the camera's passes the first
+				// an indexed command (index count, 1, first index, 0, 0) a view of the cut: the camera's first, then each
+				// directional cascade's, with its own copies and level of detail. A camera pass draws the camera's, a
+				// cascade its own, any other shadow (omni, spot) all of them
 				const bool shadow = p_pass_mode == PASS_MODE_SHADOW || p_pass_mode == PASS_MODE_SHADOW_DP;
-				RD::get_singleton()->draw_list_draw_indirect(draw_list, true, cluster_commands, 0, shadow ? 2 : 1, sizeof(uint32_t) * 5);
+				const uint32_t view = shadow ? p_params->cluster_view : 0;
+				const uint32_t stride = sizeof(uint32_t) * 5;
+				if (view == CLUSTER_VIEW_ALL) {
+					RD::get_singleton()->draw_list_draw_indirect(draw_list, true, cluster_commands, 0, CLUSTER_VIEWS, stride);
+				} else {
+					RD::get_singleton()->draw_list_draw_indirect(draw_list, true, cluster_commands, MIN(view, (uint32_t)CLUSTER_VIEWS - 1) * stride, 1, stride);
+				}
 			} else if (indirect) {
 				RD::get_singleton()->draw_list_draw_indirect(draw_list, index_array_rd.is_valid(), mesh_storage->_multimesh_get_command_buffer_rd_rid(surf->owner->data->base), surf->surface_index * sizeof(uint32_t) * mesh_storage->INDIRECT_MULTIMESH_COMMAND_STRIDE, 1, 0);
 			} else {
@@ -2678,6 +2684,10 @@ void RenderForwardClustered::_render_shadow_pass(RID p_light, RID p_shadow_atlas
 	Projection light_projection;
 	Transform3D light_transform;
 
+	// Starfall: a cluster multimesh's cut has a view per directional cascade (1 + the split), its own copies and level of
+	// detail; any other shadow draws every view
+	shadow_cluster_view = light_storage->light_get_type(base) == RSE::LIGHT_DIRECTIONAL ? 1 + p_pass : CLUSTER_VIEW_ALL;
+
 	if (light_storage->light_get_type(base) == RSE::LIGHT_DIRECTIONAL) {
 		//set pssm stuff
 		uint64_t last_scene_shadow_pass = light_storage->light_instance_get_shadow_pass(p_light);
@@ -2922,6 +2932,7 @@ void RenderForwardClustered::_render_shadow_append(RID p_framebuffer, const Page
 		shadow_pass.rect = p_rect;
 
 		shadow_pass.uniform_buffer_index = uniform_buffer_index;
+		shadow_pass.cluster_view = shadow_cluster_view;
 
 		scene_state.shadow_passes.push_back(shadow_pass);
 	}
@@ -2948,6 +2959,7 @@ void RenderForwardClustered::_render_shadow_end() {
 
 	for (SceneState::ShadowPass &shadow_pass : scene_state.shadow_passes) {
 		RenderListParameters render_list_parameters(render_list[RENDER_LIST_SECONDARY].elements.ptr() + shadow_pass.element_from, render_list[RENDER_LIST_SECONDARY].element_info.ptr() + shadow_pass.element_from, shadow_pass.element_count, shadow_pass.flip_cull, shadow_pass.pass_mode, 0, true, false, shadow_pass.rp_uniform_set, false, Vector2(), shadow_pass.lod_distance_multiplier, shadow_pass.screen_mesh_lod_threshold, 1, shadow_pass.element_from);
+		render_list_parameters.cluster_view = shadow_pass.cluster_view;
 		_render_list_with_draw_list(&render_list_parameters, shadow_pass.framebuffer, shadow_pass.clear_depth ? RD::DRAW_CLEAR_DEPTH : RD::DRAW_DEFAULT_ALL, Vector<Color>(), 0.0f, 0, shadow_pass.rect);
 	}
 

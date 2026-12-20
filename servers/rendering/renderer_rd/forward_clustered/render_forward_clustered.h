@@ -60,6 +60,13 @@ namespace RendererSceneRenderImplementation {
 class RenderForwardClustered : public RendererSceneRenderRD {
 	friend SceneShaderForwardClustered;
 
+	// Starfall: a cluster multimesh's cut views, each one indexed command (5 uints): the camera's, then up to four
+	// directional cascades'
+	enum {
+		CLUSTER_VIEWS = 5,
+		CLUSTER_VIEW_ALL = 0xFF,
+	};
+
 	enum {
 		SCENE_UNIFORM_SET = 0,
 		RENDER_PASS_UNIFORM_SET = 1,
@@ -235,6 +242,9 @@ private:
 		float screen_mesh_lod_threshold = 0.0;
 		RD::FramebufferFormatID framebuffer_format = 0;
 		uint32_t element_offset = 0;
+		// Starfall: which of a cluster multimesh's views this pass draws (its command at view × 20 bytes): 0 the camera's,
+		// 1 + split a directional cascade's, CLUSTER_VIEW_ALL every view (a camera pass draws the camera's)
+		uint32_t cluster_view = CLUSTER_VIEW_ALL;
 		bool use_directional_soft_shadow = false;
 		SceneShaderForwardClustered::ShaderSpecialization base_specialization = {};
 
@@ -438,6 +448,7 @@ private:
 			bool flip_cull;
 
 			uint32_t uniform_buffer_index;
+			uint32_t cluster_view = CLUSTER_VIEW_ALL;
 		};
 
 		LocalVector<ShadowPass> shadow_passes;
@@ -446,6 +457,9 @@ private:
 	} scene_state;
 
 	static RenderForwardClustered *singleton;
+
+	// Starfall: the cluster view the shadow pass being appended draws (_render_shadow_pass sets it)
+	uint32_t shadow_cluster_view = CLUSTER_VIEW_ALL;
 
 	uint32_t _setup_environment(const RenderDataRD *p_render_data, bool p_no_fog, const Size2i &p_screen_size, const Size2 &p_viewport_size, const Color &p_default_bg_color, bool p_opaque_render_buffers = false, bool p_apply_alpha_multiplier = false, bool p_pancake_shadows = false);
 	void _setup_voxelgis(const PagedArray<RID> &p_voxelgis);
