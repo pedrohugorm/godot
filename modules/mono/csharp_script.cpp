@@ -125,6 +125,16 @@ void CSharpLanguage::init() {
 	EditorNode::add_init_callback(&_editor_init_callback);
 #endif
 
+	// The runtime's own settings that only an environment variable sets (the GC's gen0 budget, GCgen0size, has no
+	// runtimeconfig name), set from the project before the runtime starts; one set outside wins.
+	Dictionary dotnet_env = GLOBAL_DEF(PropertyInfo(Variant::DICTIONARY, "dotnet/runtime/environment"), Dictionary());
+	for (const KeyValue<Variant, Variant> &kv : dotnet_env) {
+		const String key = kv.key;
+		if (!key.is_empty() && !OS::get_singleton()->has_environment(key)) {
+			OS::get_singleton()->set_environment(key, kv.value);
+		}
+	}
+
 	gdmono = memnew(GDMono);
 
 	// Initialize only if the project uses C#.
