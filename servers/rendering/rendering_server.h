@@ -988,6 +988,8 @@ public:
 	// starfall: present times since the count given (servers/rendering/present_times.h): [count, t, t, ...]
 	PackedFloat64Array get_present_times(uint64_t p_since) const;
 	double get_gpu_busy_time() const;
+	// starfall (0043): seconds the window has spent covered (present_times.h)
+	double get_window_covered_time() const;
 	virtual String get_video_adapter_name() const = 0;
 	virtual String get_video_adapter_vendor() const = 0;
 	virtual RenderingDeviceEnums::DeviceType get_video_adapter_type() const = 0;

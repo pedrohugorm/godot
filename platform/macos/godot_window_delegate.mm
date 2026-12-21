@@ -36,7 +36,9 @@
 #import "godot_content_view.h"
 #import "godot_window.h"
 
+#include "core/os/os.h"
 #include "servers/display/accessibility_server.h"
+#include "servers/rendering/present_times.h"
 
 @implementation GodotWindowDelegate {
 	DisplayServerEnums::WindowID window_id;
@@ -393,6 +395,10 @@
 	// GODOT_NO_ACTIVATE (test runs): the window sits behind the frontmost app and may be covered; it keeps drawing
 	// anyway, or the frames being measured would be the main loop's sleeps instead of real frames.
 	wd.is_visible = ([GodotApplication noActivate] || ([wd.window_object occlusionState] & NSWindowOcclusionStateVisible)) && [wd.window_object isVisible];
+	// starfall (0043): how long the main window is covered, for the tests' count of frames the screen showed
+	if (window_id == DisplayServerEnums::MAIN_WINDOW_ID) {
+		PresentTimes::cover(OS::get_singleton()->get_ticks_usec(), !([wd.window_object occlusionState] & NSWindowOcclusionStateVisible));
+	}
 }
 
 @end

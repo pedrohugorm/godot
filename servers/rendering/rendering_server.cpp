@@ -46,6 +46,11 @@ double RenderingServer::get_gpu_busy_time() const {
 	return GpuBusy::total();
 }
 
+double RenderingServer::get_window_covered_time() const {
+	// seconds the window has spent covered since start (0 where the platform doesn't report it)
+	return PresentTimes::covered_until(OS::get_singleton()->get_ticks_usec()) / 1e6;
+}
+
 PackedFloat64Array RenderingServer::get_present_times(uint64_t p_since) const {
 	// the first entry is the count written so far, to pass back next time; then each present since (at most the ring)
 	const uint64_t now = PresentTimes::written.load(std::memory_order_acquire);
@@ -3541,6 +3546,7 @@ void RenderingServer::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_rendering_info", "info"), &RenderingServer::get_rendering_info);
 	ClassDB::bind_method(D_METHOD("get_present_times", "since"), &RenderingServer::get_present_times);
 	ClassDB::bind_method(D_METHOD("get_gpu_busy_time"), &RenderingServer::get_gpu_busy_time);
+	ClassDB::bind_method(D_METHOD("get_window_covered_time"), &RenderingServer::get_window_covered_time);
 	ClassDB::bind_method(D_METHOD("get_video_adapter_name"), &RenderingServer::get_video_adapter_name);
 	ClassDB::bind_method(D_METHOD("get_video_adapter_vendor"), &RenderingServer::get_video_adapter_vendor);
 	ClassDB::bind_method(D_METHOD("get_video_adapter_type"), &RenderingServer::get_video_adapter_type);
