@@ -58,15 +58,15 @@ void Callable::callp(const Variant **p_arguments, int p_argcount, Variant &r_ret
 		custom->call(p_arguments, p_argcount, r_return_value, r_call_error);
 	} else {
 		Object *obj = ObjectDB::get_instance(ObjectID(object));
-#ifdef DEBUG_ENABLED
-		if (!obj) {
+		// Checked in every build (starfall 0038): a callable kept by the engine past its object's life (an async
+		// read back's, answered a frame or more later, or when the window closes) was a null call in release.
+		if (unlikely(!obj)) {
 			r_call_error.error = CallError::CALL_ERROR_INSTANCE_IS_NULL;
 			r_call_error.argument = 0;
 			r_call_error.expected = 0;
 			r_return_value = Variant();
 			return;
 		}
-#endif
 		r_return_value = obj->callp(method, p_arguments, p_argcount, r_call_error);
 	}
 }
@@ -94,8 +94,15 @@ Error Callable::rpcp(int p_id, const Variant **p_arguments, int p_argcount, Call
 		return ERR_UNCONFIGURED;
 	} else if (!is_custom()) {
 		Object *obj = ObjectDB::get_instance(ObjectID(object));
+		// the object checked in every build, as callp does (starfall 0038); the class only where debugging
+		if (unlikely(!obj)) {
+			r_call_error.error = CallError::CALL_ERROR_INSTANCE_IS_NULL;
+			r_call_error.argument = 0;
+			r_call_error.expected = 0;
+			return ERR_UNCONFIGURED;
+		}
 #ifdef DEBUG_ENABLED
-		if (!obj || !obj->is_class("Node")) {
+		if (!obj->is_class("Node")) {
 			r_call_error.error = CallError::CALL_ERROR_INSTANCE_IS_NULL;
 			r_call_error.argument = 0;
 			r_call_error.expected = 0;
