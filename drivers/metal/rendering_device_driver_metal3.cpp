@@ -317,10 +317,21 @@ Error RenderingDeviceDriverMetal::_execute_and_present(CommandQueueID p_cmd_queu
 	for (uint32_t i = 0; i < p_swap_chains.size(); i++) {
 		SwapChain *swap_chain = (SwapChain *)(p_swap_chains[i].id);
 		RenderingContextDriverMetal::Surface *metal_surface = (RenderingContextDriverMetal::Surface *)(swap_chain->surface);
-		metal_surface->present(cmd_buffer);
+		if (!metal_surface->presents_late()) {
+			metal_surface->present(cmd_buffer);
+		}
 	}
 
 	cmd_buffer->commit();
+
+	// starfall (0041): the frame is on the GPU; only now wait for a drawable and copy the frame into it
+	for (uint32_t i = 0; i < p_swap_chains.size(); i++) {
+		SwapChain *swap_chain = (SwapChain *)(p_swap_chains[i].id);
+		RenderingContextDriverMetal::Surface *metal_surface = (RenderingContextDriverMetal::Surface *)(swap_chain->surface);
+		if (metal_surface->presents_late()) {
+			metal_surface->present(cmd_buffer);
+		}
+	}
 
 	return OK;
 }

@@ -506,6 +506,10 @@ public:
 	_FORCE_INLINE_ MTL::CommandBuffer *get_command_buffer() const {
 		return commandBuffer.get();
 	}
+	// starfall (0041): the queue it commits to (its command buffer is gone once committed)
+	_FORCE_INLINE_ MTL::CommandQueue *get_queue() const {
+		return queue;
+	}
 
 	void begin() override;
 	void commit() override;

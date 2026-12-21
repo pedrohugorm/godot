@@ -35,6 +35,7 @@
 #include "drivers/metal/metal3_objects.h"
 #include "drivers/metal/metal_objects_shared.h"
 #include "drivers/metal/rendering_device_driver_metal3.h"
+#include "servers/rendering/gpu_busy.h"
 #include "servers/rendering/present_times.h"
 
 #include <objc/message.h>
@@ -100,6 +101,9 @@ class API_AVAILABLE(macos(11.0), ios(14.0), tvos(14.0)) SurfaceLayer : public Re
 	CA::MetalLayer *layer = nullptr;
 	LocalVector<MDFrameBuffer> frame_buffers;
 	LocalVector<MTL::Drawable *> drawables;
+	// starfall (0041): with late_drawable, each slot's frame is drawn here, then copied into the drawable at present
+	LocalVector<MTL::Texture *> textures;
+	bool framebuffer_only = true;
 	uint32_t rear = -1;
 	uint32_t front = 0;
 	uint32_t count = 0;
@@ -115,8 +119,15 @@ public:
 	}
 
 	~SurfaceLayer() override {
+		for (MTL::Texture *t : textures) {
+			if (t) {
+				t->release();
+			}
+		}
 		layer = nullptr;
 	}
+
+	bool presents_late() const override final { return late_drawable; }
 
 	Error resize(uint32_t p_desired_framebuffer_count, RDD::DataFormat &r_format, RDD::ColorSpace &r_color_space) override final {
 		if (width == 0 || height == 0) {
@@ -190,6 +201,44 @@ public:
 		MDFrameBuffer &frame_buffer = frame_buffers[rear];
 		frame_buffer.size = Size2i(width, height);
 
+		if (late_drawable) {
+			// starfall (0041): no drawable yet. Taking it here held the whole frame's GPU work until the compositor
+			// gave one back (the main thread waited 2-10 ms in nextDrawable every frame, before anything was
+			// committed), so the frame reached the GPU late in the refresh and any work of the window server's in
+			// front of it made it miss the next one. The frame is drawn into this slot's texture; present() takes the
+			// drawable after the frame's work is committed and copies the texture in (Godot #99257, "Do not wait so
+			// long for swapchain": only the final pass waits for the swap chain)
+			if (textures.size() != frame_buffers.size()) {
+				for (MTL::Texture *t : textures) {
+					if (t) {
+						t->release();
+					}
+				}
+				textures.resize(frame_buffers.size());
+				for (MTL::Texture *&t : textures) {
+					t = nullptr;
+				}
+			}
+			MTL::Texture *&texture = textures[rear];
+			if (texture == nullptr || texture->width() != width || texture->height() != height || texture->pixelFormat() != pixel_format) {
+				if (texture) {
+					texture->release();
+				}
+				MTL::TextureDescriptor *desc = MTL::TextureDescriptor::texture2DDescriptor(pixel_format, width, height, false);
+				desc->setUsage(MTL::TextureUsageRenderTarget | MTL::TextureUsageShaderRead);
+				desc->setStorageMode(MTL::StorageModePrivate);
+				texture = device->newTexture(desc);
+			}
+			if (framebuffer_only) {
+				// the drawable is written by a copy
+				layer->setFramebufferOnly(false);
+				framebuffer_only = false;
+			}
+			drawables[rear] = nullptr;
+			frame_buffer.set_texture(0, texture);
+			return RDD::FramebufferID(&frame_buffer);
+		}
+
 		CA::MetalDrawable *drawable = layer->nextDrawable();
 		ERR_FAIL_NULL_V_MSG(drawable, RDD::FramebufferID(), "no drawable available");
 		drawables[rear] = drawable;
@@ -200,6 +249,40 @@ public:
 
 	void present(MTL3::MDCommandBuffer *p_cmd_buffer) override final {
 		if (count == 0) {
+			return;
+		}
+
+		if (late_drawable) {
+			// starfall (0041): called once the frame's work is committed. The wait for a drawable happens now, with
+			// the GPU already at work on the frame; then one copy, presented as before
+			frame_buffers[front].unset_texture(0);
+			MTL::Texture *src = front < textures.size() ? textures[front] : nullptr;
+			count--;
+			front = (front + 1) % frame_buffers.size();
+			if (src == nullptr) {
+				return;
+			}
+			CA::MetalDrawable *late = layer->nextDrawable();
+			if (late == nullptr) {
+				// timed out (a second): the frame is not shown, as when acquiring timed out before
+				return;
+			}
+			MTL::Texture *dst = late->texture();
+			MTL::CommandBuffer *cb = p_cmd_buffer->get_queue()->commandBuffer();
+			ERR_FAIL_NULL(cb);
+			MTL::BlitCommandEncoder *blit = cb->blitCommandEncoder();
+			const NS::UInteger w = MIN(src->width(), dst->width()), h = MIN(src->height(), dst->height());
+			blit->copyFromTexture(src, 0, 0, MTL::Origin(0, 0, 0), MTL::Size(w, h, 1), dst, 0, 0, MTL::Origin(0, 0, 0));
+			blit->endEncoding();
+			late->addPresentedHandler([](MTL::Drawable *p_drawable) { PresentTimes::record(p_drawable->presentedTime()); });
+			// the copy is the frame's work too: counted in the GPU's busy time (0034) as the frame's buffers are
+			cb->addCompletedHandler([](MTL::CommandBuffer *p_cb) { GpuBusy::record(p_cb->GPUStartTime(), p_cb->GPUEndTime()); });
+			if (vsync_mode != DisplayServerEnums::VSYNC_DISABLED) {
+				cb->presentDrawableAfterMinimumDuration(late, present_minimum_duration);
+			} else {
+				cb->presentDrawable(late);
+			}
+			cb->commit();
 			return;
 		}
 

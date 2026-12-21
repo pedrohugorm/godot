@@ -903,6 +903,9 @@ RDD::SwapChainID RenderingDeviceDriverMetal::swap_chain_create(RenderingContextD
 
 	SwapChain *swap_chain = memnew(SwapChain);
 	swap_chain->surface = p_surface;
+	// starfall (0041): the drawable taken after the frame is committed, where this driver presents itself (with
+	// barriers it presents from a completion handler, with the drawable taken at acquire)
+	((RenderingContextDriverMetal::Surface *)(p_surface))->late_drawable = !use_barriers;
 	return SwapChainID(swap_chain);
 }
 

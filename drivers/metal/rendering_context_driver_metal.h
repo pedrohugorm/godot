@@ -102,6 +102,11 @@ public:
 		float hdr_linear_luminance_scale = 200.0f;
 		bool needs_resize = false;
 		bool hdr_output = false;
+		// starfall (0041): the frame is drawn into a texture of its own and the drawable taken only once the frame's
+		// work is committed, to copy it in and present (see SurfaceLayer). Set by the driver when it presents itself
+		// (not with resource barriers, whose path presents on completion).
+		bool late_drawable = false;
+		virtual bool presents_late() const { return false; }
 
 		Surface(MTL::Device *p_device) :
 				device(p_device) {}
