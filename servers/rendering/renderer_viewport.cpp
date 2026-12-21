@@ -144,10 +144,13 @@ void RendererViewport::_configure_3d_render_buffers(Viewport *p_viewport) {
 			bool upscaler_available = p_viewport->fsr_enabled;
 			RSE::ViewportScaling3DType scaling_type = RSE::scaling_3d_mode_type(scaling_3d_mode);
 
-			if (p_viewport->dynamic_resolution && scaling_3d_mode == RSE::VIEWPORT_SCALING_3D_MODE_OFF) {
+			if (p_viewport->dynamic_resolution && (scaling_3d_mode == RSE::VIEWPORT_SCALING_3D_MODE_OFF || scaling_3d_mode == RSE::VIEWPORT_SCALING_3D_MODE_BILINEAR)) {
 				// starfall (dynamic resolution): what is drawn is scaled up to the target every frame, so the
-				// viewport always has a scaling pass; bilinear unless it asked for another.
-				scaling_3d_mode = RSE::VIEWPORT_SCALING_3D_MODE_BILINEAR;
+				// viewport always has a scaling pass; FSR 1 unless it asked for another (0044). Bilinear blurred
+				// every fraction under 1 and drew 1 sharp, so the step to 1 changed 2 % of a still frame's pixels;
+				// FSR 1's edge-adaptive upscale and sharpening run at every fraction, 1 included. Bilinear is a
+				// viewport's default (Viewport::scaling_3d_mode), so it is taken as no choice made, as off is.
+				scaling_3d_mode = RSE::VIEWPORT_SCALING_3D_MODE_FSR;
 				scaling_type = RSE::scaling_3d_mode_type(scaling_3d_mode);
 			}
 
