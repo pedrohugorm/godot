@@ -86,6 +86,13 @@ void RenderingLightCuller::prepare_directional_light(const RendererSceneCull::In
 	_prepare_light(*p_instance, p_directional_light_id);
 }
 
+void RenderingLightCuller::set_directional_cascade_dirs(const Vector3 *p_dirs, int p_count) {
+	data.cascade_dir_count = CLAMP(p_count, 0, 4);
+	for (int i = 0; i < data.cascade_dir_count; i++) {
+		data.cascade_dirs[i] = p_dirs[i];
+	}
+}
+
 bool RenderingLightCuller::_prepare_light(const RendererSceneCull::Instance &p_instance, int32_t p_directional_light_id) {
 	if (!data.is_active()) {
 		return true;
@@ -218,7 +225,12 @@ bool RenderingLightCuller::_prepare_light(const RendererSceneCull::Instance &p_i
 
 			// Replace frustum arguments with cascade's.
 			LightCullPlanes &destination = data.directional_cull_planes[p_directional_light_id].planes[i];
-			visible = _add_light_camera_planes(destination, lsource, { cull_planes, frustum_points });
+			// starfall (0035): a cascade drawn in its own direction culls its casters along it
+			LightSource cascade_source = lsource;
+			if (i < data.cascade_dir_count && data.cascade_dirs[i] != Vector3()) {
+				cascade_source.dir = data.cascade_dirs[i].normalized();
+			}
+			visible = _add_light_camera_planes(destination, cascade_source, { cull_planes, frustum_points });
 		}
 	}
 

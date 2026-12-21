@@ -161,6 +161,9 @@ public:
 	// Directional lights are prepared in advance, and can be culled multithreaded chopping and changing between
 	// different directional_light_id.
 	void prepare_directional_light(const RendererSceneCull::Instance *p_instance, int32_t p_directional_light_id);
+	// starfall (0035): the direction each cascade's shadow is drawn in, when the game gives a cascade its own (its
+	// stepped basis); a cascade past p_count, or with a zero vector, takes the light's. Set before prepare.
+	void set_directional_cascade_dirs(const Vector3 *p_dirs, int p_count);
 
 	// Return false if the instance is to be culled.
 	bool cull_directional_light(const RendererSceneCull::InstanceBounds &p_bound, int32_t p_directional_light_id, int32_t p_cascade);
@@ -260,6 +263,9 @@ private:
 		// instead of doing one by one, and we don't want to prepare
 		// lights multiple times per frame.
 		LocalVector<DirectionalCullPlanes> directional_cull_planes;
+		// starfall (0035): set_directional_cascade_dirs
+		Vector3 cascade_dirs[4];
+		int cascade_dir_count = 0;
 
 		Transform3D camera_transform;
 		Projection camera_projection;

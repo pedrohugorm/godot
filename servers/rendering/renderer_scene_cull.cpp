@@ -1200,6 +1200,15 @@ void RendererSceneCull::instance_light_set_shadow_cache(RID p_instance, const Pa
 	for (int c = 0; c < light.cascade_count; c++) {
 		ShadowCache::Cascade &k = light.cascades[c];
 		k.on = next() != 0.0;
+		{
+			Vector3 x(next(), next(), next());
+			Vector3 y(next(), next(), next());
+			Vector3 z(next(), next(), next());
+			k.has_basis = x.length_squared() > 0.5 && y.length_squared() > 0.5 && z.length_squared() > 0.5;
+			if (k.has_basis) {
+				k.basis = Basis(x, y, z).orthonormalized();
+			}
+		}
 		k.texel = next();
 		k.u0 = (int64_t)next();
 		k.v0 = (int64_t)next();
@@ -2214,8 +2223,19 @@ void RendererSceneCull::_update_instance_lightmap_captures(Instance *p_instance)
 }
 
 void RendererSceneCull::_light_instance_setup_directional_shadow(int p_shadow_index, Instance *p_instance, const Transform3D p_cam_transform, const Projection &p_cam_projection, bool p_cam_orthogonal, bool p_cam_vaspect) {
+	// starfall (0035): cascades the game draws in their own axes cull their casters along them
+	const ShadowCache::Light *cache = shadow_caches.getptr(p_instance->self);
+	{
+		Vector3 dirs[4];
+		const int count = cache ? cache->cascade_count : 0;
+		for (int c = 0; c < count; c++) {
+			dirs[c] = cache->cascades[c].has_basis ? -cache->cascades[c].basis.get_column(Vector3::AXIS_Z) : Vector3();
+		}
+		light_culler->set_directional_cascade_dirs(dirs, count);
+	}
 	// For later tight culling, the light culler needs to know the details of the directional light.
 	light_culler->prepare_directional_light(p_instance, p_shadow_index);
+	light_culler->set_directional_cascade_dirs(nullptr, 0);
 
 	InstanceLightData *light = static_cast<InstanceLightData *>(p_instance->base_data);
 
@@ -2291,6 +2311,11 @@ void RendererSceneCull::_light_instance_setup_directional_shadow(int p_shadow_in
 		// obtain the light frustum ranges (given endpoints)
 
 		Transform3D transform = light_transform; //discard scale and stabilize light
+		// starfall (0035): a cascade given its own axes (stepped behind the light, which turns every frame) is drawn,
+		// culled and looked up in them
+		if (cache && i < cache->cascade_count && cache->cascades[i].has_basis) {
+			transform.basis = cache->cascades[i].basis;
+		}
 
 		Vector3 x_vec = transform.basis.get_column(Vector3::AXIS_X).normalized();
 		Vector3 y_vec = transform.basis.get_column(Vector3::AXIS_Y).normalized();
@@ -2439,7 +2464,6 @@ void RendererSceneCull::_light_instance_setup_directional_shadow(int p_shadow_in
 		cc.cached = false;
 		cc.copy_from = -1;
 		cc.rect_count = 0;
-		const ShadowCache::Light *cache = shadow_caches.getptr(p_instance->self);
 		if (cache && i < cache->cascade_count && cache->cascades[i].on) {
 			const ShadowCache::Cascade &k = cache->cascades[i];
 			cc.cached = true;
@@ -2459,7 +2483,7 @@ void RendererSceneCull::_light_instance_setup_directional_shadow(int p_shadow_in
 			cc.uv_scale = Vector2(1.0 / side, 1.0 / side);
 			cc.window_u0 = k.u0;
 			cc.window_v0 = k.v0;
-			// the kept map copied in must be in the light's axes now
+			// the kept map copied in must be in the cascade's axes now
 			if (k.copy_from >= 0) {
 				const Basis &b = k.maps[k.copy_from].basis;
 				const bool same = b.get_column(0).normalized().dot(x_vec) > 1.0 - 1e-9 && b.get_column(1).normalized().dot(y_vec) > 1.0 - 1e-9 && b.get_column(2).normalized().dot(z_vec) > 1.0 - 1e-9;

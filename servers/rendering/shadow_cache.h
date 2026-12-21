@@ -44,6 +44,10 @@ struct Map {
 
 struct Cascade {
 	bool on = false;
+	// the light axes the cascade is drawn in, when the game gives its own (a basis stepped behind the turning light:
+	// its shadows move a texel at a time, not with every frame's turn); kept maps or not
+	bool has_basis = false;
+	Basis basis;
 	double texel = 1.0; // metres
 	int64_t u0 = 0, v0 = 0; // the cascade's window, its first texel in the light's axes
 	double z_top = 0.0; // the cascade's own depth range: from z_top along the light's z, down range
