@@ -60,6 +60,8 @@ public:
 	void add_owner(JoltShapedObject3D *p_owner);
 	void remove_owner(JoltShapedObject3D *p_owner);
 	void remove_self();
+	// Starfall: a body uses it (JoltShapeBuild builds only a shape no body uses)
+	bool is_used() const { return !ref_counts_by_owner.is_empty(); }
 
 	virtual ShapeType get_type() const = 0;
 	virtual bool is_convex() const = 0;

@@ -33,6 +33,7 @@
 #include "jolt_globals.h"
 #include "jolt_physics_server_3d.h"
 #include "jolt_project_settings.h"
+#include "jolt_shape_build.h"
 #include "spaces/jolt_outer_shapes.h"
 
 #include "core/config/project_settings.h"
@@ -61,6 +62,7 @@ void initialize_jolt_physics_module(ModuleInitializationLevel p_level) {
 	PhysicsServer3DManager::get_singleton()->register_server("Jolt Physics", callable_mp_static(&create_jolt_physics_server));
 	JoltProjectSettings::register_settings();
 	GDREGISTER_ABSTRACT_CLASS(JoltOuterShapes); // starfall
+	GDREGISTER_ABSTRACT_CLASS(JoltShapeBuild); // starfall
 }
 
 void uninitialize_jolt_physics_module(ModuleInitializationLevel p_level) {
