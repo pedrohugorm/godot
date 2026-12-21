@@ -80,15 +80,20 @@ MDCommandBuffer::MDCommandBuffer(MTL::CommandQueue *p_queue, ::RenderingDeviceDr
 void MDCommandBuffer::begin_label(const char *p_label_name, const Color &p_color) {
 	NS::SharedPtr<NS::String> s = NS::TransferPtr(NS::String::alloc()->init(p_label_name, NS::UTF8StringEncoding));
 	command_buffer()->pushDebugGroup(s.get());
+	_labels.push_back(CharString(p_label_name));
 }
 
 void MDCommandBuffer::end_label() {
 	command_buffer()->popDebugGroup();
+	if (!_labels.is_empty()) {
+		_labels.remove_at(_labels.size() - 1);
+	}
 }
 
 void MDCommandBuffer::begin() {
 	DEV_ASSERT(commandBuffer.get() == nullptr && !state_begin);
 	state_begin = true;
+	_labels.clear();
 	bzero(pending_after_stages, sizeof(pending_after_stages));
 	bzero(pending_before_queue_stages, sizeof(pending_before_queue_stages));
 	binding_cache.clear();
@@ -162,6 +167,10 @@ MTL::CommandBuffer *MDCommandBuffer::command_buffer() {
 
 void MDCommandBuffer::_encode_barrier(MTL::CommandEncoder *p_enc) {
 	DEV_ASSERT(p_enc);
+	if (!_labels.is_empty()) {
+		NS::SharedPtr<NS::String> s = NS::TransferPtr(NS::String::alloc()->init(_labels[_labels.size() - 1].get_data(), NS::UTF8StringEncoding));
+		p_enc->setLabel(s.get());
+	}
 
 	static const MTL::Stages empty_stages[STAGE_MAX] = { 0, 0, 0 };
 	if (memcmp(&pending_before_queue_stages, empty_stages, sizeof(pending_before_queue_stages)) == 0) {

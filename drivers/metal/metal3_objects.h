@@ -294,6 +294,9 @@ private:
 	MTL::Stages pending_after_stages[STAGE_MAX] = { 0, 0, 0 };
 	MTL::Stages pending_before_queue_stages[STAGE_MAX] = { 0, 0, 0 };
 	void _encode_barrier(MTL::CommandEncoder *p_enc);
+	// starfall (0036): the open debug labels, the innermost given to each encoder made under it, so a Metal System
+	// Trace names each pass's GPU time (a command buffer's debug groups alone never reach its encoders' intervals)
+	LocalVector<CharString> _labels;
 
 	void reset();
 
