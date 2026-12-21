@@ -80,10 +80,12 @@ layout(location = 13) in vec4 previous_normal_attrib;
 // Cluster pull (a cluster multimesh, RS::multimesh_set_cluster_draw): its corners are read from its own buffer by the
 // index, not fetched as attributes. The index is (slot << 8) | corner; the slot's vec4 at the table (the draw's
 // multimesh offset) holds (instance, first vec4 of the cluster's corners, first vec4 of its mesh's palette, the rest
-// the cut's). A corner is one vec4: its position, and in w its normal (octahedral, 10 bits an axis, in the low 20
-// bits) and its palette entry (the high 12). A palette entry is one vec4: uv, colour (unorm8 x4) and one spare.
-// CUSTOM0 reads zero.
+// the cut's). A corner is three words, four corners to three vec4 from its cluster's first: its position on its mesh's
+// grid (x and y, 16 bits each; then z in the low 16), and its normal (octahedral, 10 bits an axis, in the low 20 bits)
+// and its palette entry (the high 12). The palette starts with the grid: its start (xyz), then its step (xyz); each
+// entry after it is one vec4: uv, colour (unorm8 x4) and one spare. CUSTOM0 reads zero.
 uint cluster_pull_instance = 0u;
+uint cluster_corner_bits = 0u;
 #if defined(COLOR_USED)
 vec4 color_in;
 #endif
@@ -805,7 +807,7 @@ void _unpack_cluster_corner(vec4 p_corner,
 		out vec3 r_vertex) {
 	r_vertex = p_corner.xyz;
 #if defined(NORMAL_USED) || defined(TANGENT_USED)
-	uint packed_normal = floatBitsToUint(p_corner.w);
+	uint packed_normal = cluster_corner_bits;
 	vec3 n = oct_to_vec3(vec2(float(packed_normal & 1023u), float((packed_normal >> 10u) & 1023u)) * (2.0 / 1023.0) - 1.0);
 #ifdef NORMAL_USED
 	r_normal = n;
@@ -840,8 +842,18 @@ void main() {
 		uint pull_index = uint(gl_VertexIndex);
 		uvec4 slot = floatBitsToUint(transforms.data[multimesh_current_offset + (pull_index >> 8u)]);
 		cluster_pull_instance = slot.x;
-		cluster_corner = transforms.data[slot.y + (pull_index & 255u)];
-		vec4 more = transforms.data[slot.z + (floatBitsToUint(cluster_corner.w) >> 20u)];
+		uint word = slot.y * 4u + (pull_index & 255u) * 3u;
+		uint w0 = floatBitsToUint(transforms.data[word >> 2u][word & 3u]);
+		word++;
+		uint w1 = floatBitsToUint(transforms.data[word >> 2u][word & 3u]);
+		word++;
+		uint w2 = floatBitsToUint(transforms.data[word >> 2u][word & 3u]);
+		vec3 grid_start = transforms.data[slot.z].xyz;
+		vec3 grid_step = transforms.data[slot.z + 1u].xyz;
+		// its normal's word kept as bits: a float made of it could be a NaN a compiler is free to change
+		cluster_corner = vec4(grid_start + vec3(float(w0 & 0xFFFFu), float(w0 >> 16u), float(w1 & 0xFFFFu)) * grid_step, 0.0);
+		cluster_corner_bits = w2;
+		vec4 more = transforms.data[slot.z + 2u + (w2 >> 20u)];
 #if defined(COLOR_USED)
 		color_in = unpackUnorm4x8(floatBitsToUint(more.z));
 #endif
