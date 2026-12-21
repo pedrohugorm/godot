@@ -98,6 +98,8 @@
 #endif
 
 #include <AppKit/AppKit.h>
+#include <pthread.h>
+#include <sys/qos.h>
 #import <Carbon/Carbon.h>
 #import <Cocoa/Cocoa.h>
 #import <IOKit/IOCFPlugIn.h>
@@ -3930,6 +3932,15 @@ DisplayServerMacOS::DisplayServerMacOS(const String &p_rendering_driver, Display
 		RendererCompositorRD::make_current();
 	}
 #endif
+
+	// starfall (0042): the main thread (which draws, the render thread model being single-safe) runs at the
+	// user-interactive QoS, as Windows gives it THREAD_PRIORITY_TIME_CRITICAL and MMCSS "Games" above. An app's main
+	// thread starts there (Apple, "Prioritize Work with Quality of Service Classes"), but a binary run without its app
+	// bundle (the tests, the editor's play) starts at the default QoS, and under outside load the scheduler took it
+	// off the CPU for 51 ms. Not in the editor or in low-processor mode, as on Windows
+	if (!Engine::get_singleton()->is_editor_hint() && !OS::get_singleton()->is_in_low_processor_usage_mode()) {
+		pthread_set_qos_class_self_np(QOS_CLASS_USER_INTERACTIVE, 0);
+	}
 }
 
 DisplayServerMacOS::~DisplayServerMacOS() {
