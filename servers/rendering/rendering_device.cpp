@@ -1303,8 +1303,11 @@ Vector<uint8_t> RenderingDevice::buffer_get_data(RID p_buffer, uint32_t p_offset
 
 	_check_transfer_worker_buffer(buffer);
 
-	RDD::BufferID tmp_buffer = driver->buffer_create(buffer->size, RDD::BUFFER_USAGE_TRANSFER_TO_BIT, RDD::MEMORY_ALLOCATION_TYPE_CPU, frames_drawn);
-	ERR_FAIL_COND_V(!tmp_buffer, Vector<uint8_t>());
+	// Staged only what is read (the copy writes it at the staging buffer's start): staging the whole buffer to read a
+	// part of it made a host-visible copy of a GB-sized buffer per read, which a device short of host memory (D3D12's
+	// WARP) refused, and the read came back empty.
+	RDD::BufferID tmp_buffer = driver->buffer_create(p_size, RDD::BUFFER_USAGE_TRANSFER_TO_BIT, RDD::MEMORY_ALLOCATION_TYPE_CPU, frames_drawn);
+	ERR_FAIL_COND_V_MSG(!tmp_buffer, Vector<uint8_t>(), vformat("Could not create a staging buffer of %d bytes to read the buffer back.", p_size));
 
 	RDD::BufferCopyRegion region;
 	region.src_offset = p_offset;
