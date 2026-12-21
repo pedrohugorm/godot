@@ -159,6 +159,20 @@ CopyEffects::CopyEffects(BitField<RasterEffects> p_raster_effects) {
 	}
 
 	{
+		// starfall (0035): the kept shadow maps' copier, depth written whatever is there
+		Vector<String> copy_modes;
+		copy_modes.push_back("\n");
+		shadow_kept_copy.shader.initialize(copy_modes);
+		shadow_kept_copy.shader_version = shadow_kept_copy.shader.version_create();
+		RID shader = shadow_kept_copy.shader.version_get_shader(shadow_kept_copy.shader_version, 0);
+		RD::PipelineDepthStencilState dss;
+		dss.enable_depth_test = true;
+		dss.depth_compare_operator = RD::COMPARE_OP_ALWAYS;
+		dss.enable_depth_write = true;
+		shadow_kept_copy.pipeline.setup(shader, RD::RENDER_PRIMITIVE_TRIANGLES, RD::PipelineRasterizationState(), RD::PipelineMultisampleState(), dss, RD::PipelineColorBlendState(), 0);
+	}
+
+	{
 		// Initialize cubemap to octmap copier.
 		cube_to_octmap.shader.initialize({ "" });
 		cube_to_octmap.shader_version = cube_to_octmap.shader.version_create();
@@ -396,6 +410,7 @@ CopyEffects::~CopyEffects() {
 
 	copy_to_fb.shader.version_free(copy_to_fb.shader_version);
 	cube_to_dp.shader.version_free(cube_to_dp.shader_version);
+	shadow_kept_copy.shader.version_free(shadow_kept_copy.shader_version);
 	cube_to_octmap.shader.version_free(cube_to_octmap.shader_version);
 
 	singleton = nullptr;
@@ -1139,6 +1154,39 @@ void CopyEffects::copy_cubemap_to_dp(RID p_source_rd_texture, RID p_dst_framebuf
 	RD::get_singleton()->draw_list_bind_index_array(draw_list, material_storage->get_quad_index_array());
 
 	RD::get_singleton()->draw_list_set_push_constant(draw_list, &push_constant, sizeof(CopyToDPPushConstant));
+	RD::get_singleton()->draw_list_draw(draw_list, true);
+	RD::get_singleton()->draw_list_end();
+}
+
+void CopyEffects::copy_kept_shadow(RID p_kept, RID p_dst_framebuffer, const Rect2i &p_rect, const Vector2i &p_offset, int p_size, float p_a, float p_b) {
+	UniformSetCacheRD *uniform_set_cache = UniformSetCacheRD::get_singleton();
+	ERR_FAIL_NULL(uniform_set_cache);
+	MaterialStorage *material_storage = MaterialStorage::get_singleton();
+	ERR_FAIL_NULL(material_storage);
+
+	ShadowKeptCopyPushConstant push_constant;
+	push_constant.rect_origin[0] = p_rect.position.x;
+	push_constant.rect_origin[1] = p_rect.position.y;
+	push_constant.offset[0] = p_offset.x;
+	push_constant.offset[1] = p_offset.y;
+	push_constant.size = p_size;
+	push_constant.a = p_a;
+	push_constant.b = p_b;
+	push_constant.rect_size[0] = p_rect.size.x;
+	push_constant.rect_size[1] = p_rect.size.y;
+	push_constant.pad[0] = push_constant.pad[1] = push_constant.pad[2] = 0.0f;
+
+	RID sampler = material_storage->sampler_rd_get_default(RSE::CANVAS_ITEM_TEXTURE_FILTER_NEAREST, RSE::CANVAS_ITEM_TEXTURE_REPEAT_DISABLED);
+	RD::Uniform u_kept(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 0, Vector<RID>({ sampler, p_kept }));
+
+	RID shader = shadow_kept_copy.shader.version_get_shader(shadow_kept_copy.shader_version, 0);
+	ERR_FAIL_COND(shader.is_null());
+
+	RD::DrawListID draw_list = RD::get_singleton()->draw_list_begin(p_dst_framebuffer, RD::DRAW_DEFAULT_ALL, Vector<Color>(), 0.0f, 0, p_rect);
+	RD::get_singleton()->draw_list_bind_render_pipeline(draw_list, shadow_kept_copy.pipeline.get_render_pipeline(RD::INVALID_ID, RD::get_singleton()->framebuffer_get_format(p_dst_framebuffer)));
+	RD::get_singleton()->draw_list_bind_uniform_set(draw_list, uniform_set_cache->get_cache(shader, 0, u_kept), 0);
+	RD::get_singleton()->draw_list_bind_index_array(draw_list, material_storage->get_quad_index_array());
+	RD::get_singleton()->draw_list_set_push_constant(draw_list, &push_constant, sizeof(ShadowKeptCopyPushConstant));
 	RD::get_singleton()->draw_list_draw(draw_list, true);
 	RD::get_singleton()->draw_list_end();
 }

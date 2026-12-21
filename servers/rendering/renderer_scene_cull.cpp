@@ -1168,6 +1168,73 @@ void RendererSceneCull::instance_set_ignore_culling(RID p_instance, bool p_enabl
 	}
 }
 
+void RendererSceneCull::instance_geometry_set_shadow_cached(RID p_instance, bool p_cached) {
+	Instance *instance = instance_owner.get_or_null(p_instance);
+	ERR_FAIL_NULL(instance);
+	instance->shadow_cached = p_cached;
+
+	if (instance->scenario && instance->array_index >= 0) {
+		InstanceData &idata = instance->scenario->instance_data[instance->array_index];
+		if (p_cached) {
+			idata.flags |= InstanceData::FLAG_SHADOW_CACHED;
+		} else {
+			idata.flags &= ~InstanceData::FLAG_SHADOW_CACHED;
+		}
+	}
+}
+
+// the data: the cascade count, then each cascade: on, texel, u0, v0, z_top, range, copy_from, each of the two maps (its
+// basis's columns x, y, z, its z_top, its range: 11), the rectangle count, then each (map, u0, v0, u1, v1, cluster view)
+// p_instance: the directional light's instance in its scenario (a light's base may be shared by instances in others)
+void RendererSceneCull::instance_light_set_shadow_cache(RID p_instance, const PackedFloat64Array &p_data) {
+	if (p_data.is_empty()) {
+		shadow_caches.erase(p_instance);
+		return;
+	}
+	ShadowCache::Light light;
+	const double *d = p_data.ptr();
+	const int n = p_data.size();
+	int at = 0;
+	auto next = [&]() -> double { return at < n ? d[at++] : 0.0; };
+	light.cascade_count = CLAMP((int)next(), 0, 4);
+	for (int c = 0; c < light.cascade_count; c++) {
+		ShadowCache::Cascade &k = light.cascades[c];
+		k.on = next() != 0.0;
+		k.texel = next();
+		k.u0 = (int64_t)next();
+		k.v0 = (int64_t)next();
+		k.z_top = next();
+		k.range = next();
+		k.copy_from = (int)next();
+		for (int m = 0; m < 2; m++) {
+			Vector3 x(next(), next(), next());
+			Vector3 y(next(), next(), next());
+			Vector3 z(next(), next(), next());
+			k.maps[m].basis = Basis(x, y, z);
+			k.maps[m].z_top = next();
+			k.maps[m].range = next();
+		}
+		const int rects = CLAMP((int)next(), 0, ShadowCache::MAX_RECTS);
+		for (int r = 0; r < rects; r++) {
+			ShadowCache::Rect rect;
+			rect.map = CLAMP((int)next(), 0, 1);
+			rect.u0 = (int64_t)next();
+			rect.v0 = (int64_t)next();
+			rect.u1 = (int64_t)next();
+			rect.v1 = (int64_t)next();
+			rect.cluster_view = (int)next();
+			if (rect.u1 > rect.u0 && rect.v1 > rect.v0) {
+				k.rects.push_back(rect);
+			}
+		}
+		if (!(k.texel > 0.0) || !(k.range > 0.0)) {
+			k.on = false;
+		}
+	}
+	ERR_FAIL_COND_MSG(!instance_owner.owns(p_instance), "instance_light_set_shadow_cache: not an instance.");
+	shadow_caches[p_instance] = light;
+}
+
 Vector<ObjectID> RendererSceneCull::instances_cull_aabb(const AABB &p_aabb, RID p_scenario) const {
 	Vector<ObjectID> instances;
 	Scenario *scenario = scenario_owner.get_or_null(p_scenario);
@@ -1842,6 +1909,9 @@ void RendererSceneCull::_update_instance(Instance *p_instance) const {
 		if (p_instance->ignore_all_culling) {
 			idata.flags |= InstanceData::FLAG_IGNORE_ALL_CULLING;
 		}
+		if (p_instance->shadow_cached) {
+			idata.flags |= InstanceData::FLAG_SHADOW_CACHED;
+		}
 
 		p_instance->scenario->instance_data.push_back(idata);
 		p_instance->scenario->instance_aabbs.push_back(InstanceBounds(p_instance->transformed_aabb));
@@ -2360,6 +2430,57 @@ void RendererSceneCull::_light_instance_setup_directional_shadow(int p_shadow_in
 			cull.shadows[p_shadow_index].cascades[i].bias_scale = (z_max - z_min_cam);
 			cull.shadows[p_shadow_index].cascades[i].range_begin = z_max - z_vec.dot(p_cam_transform.origin);
 			cull.shadows[p_shadow_index].cascades[i].uv_scale = uv_scale;
+		}
+
+		// starfall (0035): a cascade the game keeps maps for takes the game's window (whole texels in the light's axes, so a
+		// kept texel is the same place each frame) and depth range, and draws its cached casters only into the
+		// rectangles the game gives
+		Cull::Shadow::Cascade &cc = cull.shadows[p_shadow_index].cascades[i];
+		cc.cached = false;
+		cc.copy_from = -1;
+		cc.rect_count = 0;
+		const ShadowCache::Light *cache = shadow_caches.getptr(p_instance->self);
+		if (cache && i < cache->cascade_count && cache->cascades[i].on) {
+			const ShadowCache::Cascade &k = cache->cascades[i];
+			cc.cached = true;
+			const double n = texture_size;
+			const double side = n * k.texel;
+			Projection ortho_camera;
+			ortho_camera.set_orthogonal(-side * 0.5, side * 0.5, -side * 0.5, side * 0.5, 0, k.range);
+			Transform3D ortho_transform;
+			ortho_transform.basis = transform.basis;
+			ortho_transform.origin = x_vec * ((k.u0 + n * 0.5) * k.texel) + y_vec * ((k.v0 + n * 0.5) * k.texel) + z_vec * k.z_top;
+			cc.projection = ortho_camera;
+			cc.transform = ortho_transform;
+			cc.zfar = k.range;
+			cc.shadow_texel_size = k.texel;
+			cc.bias_scale = k.range;
+			cc.range_begin = k.z_top - z_vec.dot(p_cam_transform.origin);
+			cc.uv_scale = Vector2(1.0 / side, 1.0 / side);
+			cc.window_u0 = k.u0;
+			cc.window_v0 = k.v0;
+			// the kept map copied in must be in the light's axes now
+			if (k.copy_from >= 0) {
+				const Basis &b = k.maps[k.copy_from].basis;
+				const bool same = b.get_column(0).normalized().dot(x_vec) > 1.0 - 1e-9 && b.get_column(1).normalized().dot(y_vec) > 1.0 - 1e-9 && b.get_column(2).normalized().dot(z_vec) > 1.0 - 1e-9;
+				if (same) {
+					const ShadowCache::Map &m = k.maps[k.copy_from];
+					cc.copy_from = k.copy_from;
+					cc.copy_a = 1.0 - (k.z_top - m.z_top + m.range) / k.range;
+					cc.copy_b = m.range / k.range;
+				}
+			}
+			for (const ShadowCache::Rect &r : k.rects) {
+				if (cc.rect_count >= (uint32_t)ShadowCache::MAX_RECTS) {
+					break;
+				}
+				const ShadowCache::Map &m = k.maps[r.map];
+				cc.rects[cc.rect_count] = r;
+				cc.rect_frustums[cc.rect_count] = Frustum(ShadowCache::rect_planes(m, k.texel, r));
+				ShadowCache::rect_camera(m, k.texel, r, cc.rect_projections[cc.rect_count], cc.rect_transforms[cc.rect_count]);
+				cc.rect_ranges[cc.rect_count] = m.range;
+				cc.rect_count++;
+			}
 		}
 	}
 }
@@ -3239,6 +3360,24 @@ void RendererSceneCull::_scene_cull(CullData &cull_data, InstanceCullResult &cul
 
 			for (uint32_t j = 0; j < cull_data.cull->shadow_count; j++) {
 				for (uint32_t k = 0; k < cull_data.cull->shadows[j].cascade_count; k++) {
+					// starfall (0035): a cached caster of a cascade drawn over its kept map goes only into the rectangles drawn
+					// into the kept maps this frame
+					const Cull::Shadow::Cascade &cascade = cull_data.cull->shadows[j].cascades[k];
+					if (cascade.cached && (idata.flags & InstanceData::FLAG_SHADOW_CACHED)) {
+						uint32_t base_type = idata.flags & InstanceData::FLAG_BASE_TYPE_MASK;
+						if (((1 << base_type) & RSE::INSTANCE_GEOMETRY_MASK) && (idata.flags & InstanceData::FLAG_CAST_SHADOWS) && (LAYER_CHECK & cull_data.cull->shadows[j].caster_mask)) {
+							for (uint32_t r = 0; r < cascade.rect_count; r++) {
+								if (IN_FRUSTUM(cascade.rect_frustums[r])) {
+									cull_result.directional_shadows[j].rect_geometry_instances[k][r].push_back(idata.instance_geometry);
+									mesh_visible = true;
+								}
+							}
+						}
+						// no kept map whole to copy in yet: drawn into the cascade as before too
+						if (cascade.copy_from >= 0) {
+							continue;
+						}
+					}
 					if (!light_culler->cull_directional_light(cull_data.scenario->instance_aabbs[i], j, k)) { // pass the cascade index
 						continue;
 					}
@@ -3482,16 +3621,44 @@ void RendererSceneCull::_render_scene(const RendererSceneRender::CameraData *p_c
 				const Cull::Shadow::Cascade &c = cull.shadows[i].cascades[j];
 				//			print_line("shadow " + itos(i) + " cascade " + itos(j) + " elements: " + itos(c.cull_result.size()));
 				RSG::light_storage->light_instance_set_shadow_transform(cull.shadows[i].light_instance, c.projection, c.transform, c.zfar, c.split, j, c.shadow_texel_size, c.bias_scale, c.range_begin, c.uv_scale);
+				// starfall (0035): the kept maps' rectangles first, each its cached casters (even none: it is cleared), then the
+				// cascade over the kept map copied in
+				const int64_t kept_size = RSG::light_storage->get_directional_light_shadow_size(cull.shadows[i].light_instance);
+				if (c.cached) {
+					for (uint32_t r = 0; r < c.rect_count && max_shadows_used < MAX_UPDATE_SHADOWS; r++) {
+						const ShadowCache::Rect &rect = c.rects[r];
+						const int64_t x = ShadowCache::wrap(rect.u0, kept_size), y = ShadowCache::wrap(rect.v0, kept_size);
+						const int64_t w = rect.u1 - rect.u0, h = rect.v1 - rect.v0;
+						if (x + w > kept_size || y + h > kept_size) {
+							continue; // not split where the map wraps
+						}
+						RendererSceneRender::RenderShadowData &d = render_shadow_data[max_shadows_used++];
+						d.light = cull.shadows[i].light_instance;
+						d.pass = j;
+						d.instances.merge_unordered(scene_cull_result.directional_shadows[i].rect_geometry_instances[j][r]);
+						d.cache_kind = RendererSceneRender::RenderShadowData::CACHE_RECT;
+						d.cache_map = rect.map;
+						d.cache_view = rect.cluster_view;
+						d.cache_rect = Rect2i(x, y, w, h);
+						d.cache_projection = c.rect_projections[r];
+						d.cache_transform = c.rect_transforms[r];
+						d.cache_zfar = c.rect_ranges[r];
+					}
+				}
 				if (max_shadows_used == MAX_UPDATE_SHADOWS) {
 					continue;
 				}
 				render_shadow_data[max_shadows_used].light = cull.shadows[i].light_instance;
 				render_shadow_data[max_shadows_used].pass = j;
 				render_shadow_data[max_shadows_used].instances.merge_unordered(scene_cull_result.directional_shadows[i].cascade_geometry_instances[j]);
+				render_shadow_data[max_shadows_used].cache_kind = c.cached && c.copy_from >= 0 ? RendererSceneRender::RenderShadowData::CACHE_OVER : RendererSceneRender::RenderShadowData::CACHE_NONE;
+				render_shadow_data[max_shadows_used].cache_map = c.copy_from;
+				render_shadow_data[max_shadows_used].cache_offset = Vector2i(ShadowCache::wrap(c.window_u0, kept_size), ShadowCache::wrap(c.window_v0, kept_size));
+				render_shadow_data[max_shadows_used].cache_a = c.copy_a;
+				render_shadow_data[max_shadows_used].cache_b = c.copy_b;
 				max_shadows_used++;
 			}
 		}
-
 		// Positional Shadows
 		for (uint32_t i = 0; i < (uint32_t)scene_cull_result.lights.size(); i++) {
 			Instance *ins = scene_cull_result.lights[i];
@@ -3711,6 +3878,7 @@ void RendererSceneCull::_render_scene(const RendererSceneRender::CameraData *p_c
 
 	for (uint32_t i = 0; i < max_shadows_used; i++) {
 		render_shadow_data[i].instances.clear();
+		render_shadow_data[i].cache_kind = RendererSceneRender::RenderShadowData::CACHE_NONE; // starfall (0035)
 	}
 	max_shadows_used = 0;
 
@@ -4412,6 +4580,7 @@ bool RendererSceneCull::free(RID p_rid) {
 		// delete the instance
 
 		update_dirty_instances();
+		shadow_caches.erase(p_rid); // starfall (0035): a directional light's kept maps' plan
 
 		Instance *instance = instance_owner.get_or_null(p_rid);
 

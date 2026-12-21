@@ -958,6 +958,8 @@ public:
 	FUNC2(instance_set_visibility_parent, RID, RID)
 
 	FUNC2(instance_set_ignore_culling, RID, bool)
+	FUNC2(instance_geometry_set_shadow_cached, RID, bool)
+	FUNC2(instance_light_set_shadow_cache, RID, const PackedFloat64Array &)
 
 	// don't use these in a game!
 	FUNC2RC(Vector<ObjectID>, instances_cull_aabb, const AABB &, RID)

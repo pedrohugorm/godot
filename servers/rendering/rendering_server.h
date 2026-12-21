@@ -753,6 +753,9 @@ public:
 	virtual void instance_set_visibility_parent(RID p_instance, RID p_parent_instance) = 0;
 
 	virtual void instance_set_ignore_culling(RID p_instance, bool p_enabled) = 0;
+	// starfall (0035): cached sun shadows (servers/rendering/shadow_cache.h)
+	virtual void instance_geometry_set_shadow_cached(RID p_instance, bool p_cached) = 0;
+	virtual void instance_light_set_shadow_cache(RID p_instance, const PackedFloat64Array &p_data) = 0;
 
 	// Don't use these in a game!
 	virtual Vector<ObjectID> instances_cull_aabb(const AABB &p_aabb, RID p_scenario = RID()) const = 0;

@@ -36,6 +36,7 @@
 #include "servers/rendering/renderer_rd/shaders/effects/copy.glsl.gen.h"
 #include "servers/rendering/renderer_rd/shaders/effects/copy_to_fb.glsl.gen.h"
 #include "servers/rendering/renderer_rd/shaders/effects/cube_to_dp.glsl.gen.h"
+#include "servers/rendering/renderer_rd/shaders/effects/shadow_kept_copy.glsl.gen.h"
 #include "servers/rendering/renderer_rd/shaders/effects/cube_to_octmap.glsl.gen.h"
 #include "servers/rendering/renderer_rd/shaders/effects/octmap_downsampler.glsl.gen.h"
 #include "servers/rendering/renderer_rd/shaders/effects/octmap_downsampler_raster.glsl.gen.h"
@@ -238,6 +239,23 @@ private:
 		PipelineCacheRD pipeline;
 	} cube_to_dp;
 
+	// starfall (0035): a kept shadow map into a cascade's atlas rectangle
+	struct ShadowKeptCopyPushConstant {
+		int32_t rect_origin[2];
+		int32_t offset[2];
+		int32_t rect_size[2];
+		int32_t size;
+		float a;
+		float b;
+		float pad[3];
+	};
+
+	struct ShadowKeptCopy {
+		ShadowKeptCopyShaderRD shader;
+		RID shader_version;
+		PipelineCacheRD pipeline;
+	} shadow_kept_copy;
+
 	// Copy to Octmap
 
 	struct CopyToOctmapPushConstant {
@@ -399,6 +417,9 @@ public:
 	void set_color_raster(RID p_dest_texture, const Color &p_color, const Rect2i &p_region);
 
 	void copy_cubemap_to_dp(RID p_source_rd_texture, RID p_dst_framebuffer, const Rect2 &p_rect, const Vector2 &p_dst_size, float p_z_near, float p_z_far, bool p_dp_flip);
+	// starfall (0035): the window of a kept shadow map (from p_offset, wrapping at p_size) into p_rect of the framebuffer's
+	// depth, each depth d written as a + b * d
+	void copy_kept_shadow(RID p_kept, RID p_dst_framebuffer, const Rect2i &p_rect, const Vector2i &p_offset, int p_size, float p_a, float p_b);
 	void copy_cubemap_to_octmap(RID p_source_rd_texture, RID p_dst_framebuffer, float p_border_size);
 	void octmap_downsample(RID p_source_octmap, RID p_dest_octmap, const Size2i &p_size, float p_border_size);
 	void octmap_downsample_raster(RID p_source_octmap, RID p_dest_framebuffer, const Size2i &p_size, float p_border_size);

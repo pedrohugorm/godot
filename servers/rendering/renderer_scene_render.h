@@ -284,6 +284,23 @@ public:
 		RID light;
 		int pass = 0;
 		PagedArray<RenderGeometryInstance *> instances;
+
+		// starfall (0035, servers/rendering/shadow_cache.h): a directional cascade's draw into one of its kept maps (the
+		// rectangle's cached casters), or a cascade drawn over a kept map copied in (its other casters)
+		enum CacheKind {
+			CACHE_NONE,
+			CACHE_RECT,
+			CACHE_OVER,
+		};
+		CacheKind cache_kind = CACHE_NONE;
+		int cache_map = -1; // the kept map drawn into, or copied from
+		int cache_view = 0; // a rectangle's view of the cluster cut
+		Rect2i cache_rect; // a rectangle's place in the kept map (texels, already wrapped)
+		Projection cache_projection;
+		Transform3D cache_transform;
+		float cache_zfar = 0.0;
+		Vector2i cache_offset; // the window's first texel in the kept map
+		float cache_a = 0.0, cache_b = 0.0; // the kept depth to the cascade's: a + b * kept
 	};
 
 	struct RenderSDFGIData {

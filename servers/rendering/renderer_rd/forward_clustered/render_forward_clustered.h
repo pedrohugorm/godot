@@ -62,9 +62,10 @@ class RenderForwardClustered : public RendererSceneRenderRD {
 
 	// Starfall: a cluster multimesh's cut views, each one indexed command (5 uints): the camera's early (what last
 	// frame's depth did not hide), the camera's late (what it hid and this frame's early depth does not, cut after the
-	// depth prepass by the multimesh's late callback), then up to four directional cascades'
+	// depth prepass by the multimesh's late callback), then up to four directional cascades', then the rectangles drawn
+	// into the cascades' kept maps (0035: a cached cascade's own view is free for one too)
 	enum {
-		CLUSTER_VIEWS = 6,
+		CLUSTER_VIEWS = 26, // 2 + 4 cascades + 5 kept-map groups a cascade (the game's ClusterWorld.KeptView)
 		CLUSTER_VIEW_EARLY = 0,
 		CLUSTER_VIEW_LATE = 1,
 		CLUSTER_VIEW_CASCADE = 2,
@@ -454,6 +455,12 @@ private:
 
 			uint32_t uniform_buffer_index;
 			uint32_t cluster_view = CLUSTER_VIEW_ALL;
+
+			// starfall (0035): a kept shadow map copied into the rectangle instead of drawing elements
+			RID copy_kept;
+			Vector2i copy_offset;
+			int copy_size = 0;
+			float copy_a = 0.0f, copy_b = 0.0f;
 		};
 
 		LocalVector<ShadowPass> shadow_passes;
@@ -790,7 +797,7 @@ private:
 
 	/* Render shadows */
 
-	void _render_shadow_pass(RID p_light, RID p_shadow_atlas, int p_pass, const PagedArray<RenderGeometryInstance *> &p_instances, float p_lod_distance_multiplier = 0, float p_screen_mesh_lod_threshold = 0.0, bool p_open_pass = true, bool p_close_pass = true, bool p_clear_region = true, RenderingServerTypes::RenderInfo *p_render_info = nullptr, const Size2i &p_viewport_size = Size2i(1, 1), const Transform3D &p_main_cam_transform = Transform3D());
+	void _render_shadow_pass(RID p_light, RID p_shadow_atlas, int p_pass, const PagedArray<RenderGeometryInstance *> &p_instances, float p_lod_distance_multiplier = 0, float p_screen_mesh_lod_threshold = 0.0, bool p_open_pass = true, bool p_close_pass = true, bool p_clear_region = true, RenderingServerTypes::RenderInfo *p_render_info = nullptr, const Size2i &p_viewport_size = Size2i(1, 1), const Transform3D &p_main_cam_transform = Transform3D(), const RendererSceneRender::RenderShadowData *p_cache = nullptr);
 	void _render_shadow_begin();
 	void _render_shadow_append(RID p_framebuffer, const PagedArray<RenderGeometryInstance *> &p_instances, const Projection &p_projection, const Transform3D &p_transform, float p_zfar, float p_bias, float p_normal_bias, bool p_reverse_cull_face, bool p_use_dp, bool p_use_dp_flip, bool p_use_pancake, float p_lod_distance_multiplier = 0.0, float p_screen_mesh_lod_threshold = 0.0, const Rect2i &p_rect = Rect2i(), bool p_flip_y = false, bool p_clear_region = true, bool p_begin = true, bool p_end = true, RenderingServerTypes::RenderInfo *p_render_info = nullptr, const Size2i &p_viewport_size = Size2i(1, 1), const Transform3D &p_main_cam_transform = Transform3D());
 	void _render_shadow_process();

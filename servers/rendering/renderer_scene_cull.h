@@ -45,6 +45,7 @@
 #include "servers/rendering/rendering_method.h"
 #include "servers/rendering/rendering_server_globals.h"
 #include "servers/rendering/rendering_server_types.h"
+#include "servers/rendering/shadow_cache.h"
 #include "servers/rendering/storage/utilities.h"
 
 class RenderingLightCuller;
@@ -276,6 +277,7 @@ public:
 			FLAG_VISIBILITY_DEPENDENCY_FADE_CHILDREN = (1 << 22),
 			FLAG_GEOM_PROJECTOR_SOFTSHADOW_DIRTY = (1 << 23),
 			FLAG_IGNORE_ALL_CULLING = (1 << 24),
+			FLAG_SHADOW_CACHED = (1 << 25), // starfall (0035): drawn into a directional light's kept maps, not each frame
 		};
 
 		uint32_t flags = 0;
@@ -416,6 +418,7 @@ public:
 
 		bool ignore_occlusion_culling;
 		bool ignore_all_culling;
+		bool shadow_cached = false; // starfall (0035)
 
 		Vector<RID> materials;
 
@@ -896,6 +899,8 @@ public:
 
 		struct DirectionalShadow {
 			PagedArray<RenderGeometryInstance *> cascade_geometry_instances[RendererSceneRender::MAX_DIRECTIONAL_LIGHT_CASCADES];
+			// starfall (0035): the cached casters in each rectangle a cascade draws into its kept maps this frame
+			PagedArray<RenderGeometryInstance *> rect_geometry_instances[RendererSceneRender::MAX_DIRECTIONAL_LIGHT_CASCADES][ShadowCache::MAX_RECTS];
 		} directional_shadows[RendererSceneRender::MAX_DIRECTIONAL_LIGHTS];
 
 		PagedArray<RenderGeometryInstance *> sdfgi_region_geometry_instances[SDFGI_MAX_CASCADES * SDFGI_MAX_REGIONS_PER_CASCADE];
@@ -914,6 +919,9 @@ public:
 			for (int i = 0; i < RendererSceneRender::MAX_DIRECTIONAL_LIGHTS; i++) {
 				for (int j = 0; j < RendererSceneRender::MAX_DIRECTIONAL_LIGHT_CASCADES; j++) {
 					directional_shadows[i].cascade_geometry_instances[j].clear();
+					for (int r = 0; r < ShadowCache::MAX_RECTS; r++) {
+						directional_shadows[i].rect_geometry_instances[j][r].clear();
+					}
 				}
 			}
 
@@ -939,6 +947,9 @@ public:
 			for (int i = 0; i < RendererSceneRender::MAX_DIRECTIONAL_LIGHTS; i++) {
 				for (int j = 0; j < RendererSceneRender::MAX_DIRECTIONAL_LIGHT_CASCADES; j++) {
 					directional_shadows[i].cascade_geometry_instances[j].reset();
+					for (int r = 0; r < ShadowCache::MAX_RECTS; r++) {
+						directional_shadows[i].rect_geometry_instances[j][r].reset();
+					}
 				}
 			}
 
@@ -965,6 +976,9 @@ public:
 			for (int i = 0; i < RendererSceneRender::MAX_DIRECTIONAL_LIGHTS; i++) {
 				for (int j = 0; j < RendererSceneRender::MAX_DIRECTIONAL_LIGHT_CASCADES; j++) {
 					directional_shadows[i].cascade_geometry_instances[j].merge_unordered(p_cull_result.directional_shadows[i].cascade_geometry_instances[j]);
+					for (int r = 0; r < ShadowCache::MAX_RECTS; r++) {
+						directional_shadows[i].rect_geometry_instances[j][r].merge_unordered(p_cull_result.directional_shadows[i].rect_geometry_instances[j][r]);
+					}
 				}
 			}
 
@@ -990,6 +1004,9 @@ public:
 			for (int i = 0; i < RendererSceneRender::MAX_DIRECTIONAL_LIGHTS; i++) {
 				for (int j = 0; j < RendererSceneRender::MAX_DIRECTIONAL_LIGHT_CASCADES; j++) {
 					directional_shadows[i].cascade_geometry_instances[j].set_page_pool(p_geometry_instance_pool);
+					for (int r = 0; r < ShadowCache::MAX_RECTS; r++) {
+						directional_shadows[i].rect_geometry_instances[j][r].set_page_pool(p_geometry_instance_pool);
+					}
 				}
 			}
 
@@ -1046,6 +1063,10 @@ public:
 	virtual void instance_set_visibility_parent(RID p_instance, RID p_parent_instance);
 
 	virtual void instance_set_ignore_culling(RID p_instance, bool p_enabled);
+	virtual void instance_geometry_set_shadow_cached(RID p_instance, bool p_cached);
+	virtual void instance_light_set_shadow_cache(RID p_instance, const PackedFloat64Array &p_data);
+	// starfall (0035): each directional light's kept maps, as the game last gave them (by the light's RID)
+	HashMap<RID, ShadowCache::Light> shadow_caches;
 
 	bool _update_instance_visibility_depth(Instance *p_instance);
 	void _update_instance_visibility_dependencies(Instance *p_instance) const;
@@ -1101,6 +1122,18 @@ public:
 				real_t bias_scale;
 				real_t range_begin;
 				Vector2 uv_scale;
+
+				// starfall (0035): drawn over a kept map: the cached casters only into its rectangles
+				bool cached = false;
+				int copy_from = -1;
+				double copy_a = 0.0, copy_b = 0.0; // the kept depth to the cascade's: a + b * kept
+				int64_t window_u0 = 0, window_v0 = 0;
+				uint32_t rect_count = 0;
+				Frustum rect_frustums[ShadowCache::MAX_RECTS];
+				ShadowCache::Rect rects[ShadowCache::MAX_RECTS];
+				Projection rect_projections[ShadowCache::MAX_RECTS];
+				Transform3D rect_transforms[ShadowCache::MAX_RECTS];
+				double rect_ranges[ShadowCache::MAX_RECTS];
 
 			} cascades[RendererSceneRender::MAX_DIRECTIONAL_LIGHT_CASCADES]; //max 4 cascades
 			uint32_t cascade_count;

@@ -590,6 +590,10 @@ void LightStorage::light_instance_free(RID p_light) {
 		ForwardIDType forward_id_type = _light_type_to_forward_id_type(light_instance->light_type);
 		ForwardIDStorage::get_singleton()->free_forward_id(forward_id_type, light_instance->forward_id);
 	}
+	if (ShadowKept *kept = shadow_kept.getptr(p_light)) {
+		_shadow_kept_free(*kept);
+		shadow_kept.erase(p_light);
+	}
 	light_instance_owner.free(p_light);
 }
 
@@ -2746,6 +2750,52 @@ RD::DataFormat LightStorage::get_shadow_atlas_depth_format(bool p_16_bits) {
 
 uint32_t LightStorage::get_shadow_atlas_depth_usage_bits() {
 	return RD::TEXTURE_USAGE_SAMPLING_BIT | RD::TEXTURE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT;
+}
+
+/* KEPT SHADOW MAPS (starfall, 0035) */
+
+void LightStorage::_shadow_kept_free(ShadowKept &p_kept) {
+	for (int c = 0; c < 4; c++) {
+		for (int m = 0; m < 2; m++) {
+			// the framebuffer goes with its texture
+			if (p_kept.depth[c][m].is_valid()) {
+				RD::get_singleton()->free_rid(p_kept.depth[c][m]);
+			}
+			p_kept.depth[c][m] = RID();
+			p_kept.fb[c][m] = RID();
+		}
+	}
+	p_kept.size = 0;
+}
+
+RID LightStorage::shadow_kept_get_fb(RID p_light_instance, int p_cascade, int p_map, int p_size) {
+	ERR_FAIL_INDEX_V(p_cascade, 4, RID());
+	ERR_FAIL_INDEX_V(p_map, 2, RID());
+	ShadowKept &kept = shadow_kept[p_light_instance];
+	if (kept.size != p_size) {
+		_shadow_kept_free(kept);
+		kept.size = p_size;
+	}
+	if (kept.depth[p_cascade][p_map].is_null()) {
+		RD::TextureFormat tf;
+		tf.format = RD::DATA_FORMAT_D32_SFLOAT;
+		tf.width = p_size;
+		tf.height = p_size;
+		tf.usage_bits = RD::TEXTURE_USAGE_SAMPLING_BIT | RD::TEXTURE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT;
+		kept.depth[p_cascade][p_map] = RD::get_singleton()->texture_create(tf, RD::TextureView());
+		RD::get_singleton()->set_resource_name(kept.depth[p_cascade][p_map], "Kept shadow map");
+		Vector<RID> fb_tex;
+		fb_tex.push_back(kept.depth[p_cascade][p_map]);
+		kept.fb[p_cascade][p_map] = RD::get_singleton()->framebuffer_create(fb_tex);
+	}
+	return kept.fb[p_cascade][p_map];
+}
+
+RID LightStorage::shadow_kept_get_texture(RID p_light_instance, int p_cascade, int p_map) {
+	ERR_FAIL_INDEX_V(p_cascade, 4, RID());
+	ERR_FAIL_INDEX_V(p_map, 2, RID());
+	ShadowKept *kept = shadow_kept.getptr(p_light_instance);
+	return kept ? kept->depth[p_cascade][p_map] : RID();
 }
 
 /* DIRECTIONAL SHADOW */

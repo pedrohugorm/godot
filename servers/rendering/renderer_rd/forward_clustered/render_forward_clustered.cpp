@@ -1676,7 +1676,8 @@ void RenderForwardClustered::_pre_opaque_render(RenderDataRD *p_render_data, boo
 
 		//render directional shadows
 		for (uint32_t i = 0; i < p_render_data->directional_shadows.size(); i++) {
-			_render_shadow_pass(p_render_data->render_shadows[p_render_data->directional_shadows[i]].light, p_render_data->shadow_atlas, p_render_data->render_shadows[p_render_data->directional_shadows[i]].pass, p_render_data->render_shadows[p_render_data->directional_shadows[i]].instances, lod_distance_multiplier, p_render_data->scene_data->screen_mesh_lod_threshold, false, i == p_render_data->directional_shadows.size() - 1, false, p_render_data->render_info, viewport_size, p_render_data->scene_data->cam_transform);
+			const RendererSceneRender::RenderShadowData &shadow = p_render_data->render_shadows[p_render_data->directional_shadows[i]];
+			_render_shadow_pass(shadow.light, p_render_data->shadow_atlas, shadow.pass, shadow.instances, lod_distance_multiplier, p_render_data->scene_data->screen_mesh_lod_threshold, false, i == p_render_data->directional_shadows.size() - 1, false, p_render_data->render_info, viewport_size, p_render_data->scene_data->cam_transform, &shadow);
 		}
 		//render positional shadows
 		for (uint32_t i = 0; i < p_render_data->shadows.size(); i++) {
@@ -2705,12 +2706,24 @@ void RenderForwardClustered::_render_buffers_debug_draw(const RenderDataRD *p_re
 	}
 }
 
-void RenderForwardClustered::_render_shadow_pass(RID p_light, RID p_shadow_atlas, int p_pass, const PagedArray<RenderGeometryInstance *> &p_instances, float p_lod_distance_multiplier, float p_screen_mesh_lod_threshold, bool p_open_pass, bool p_close_pass, bool p_clear_region, RenderingServerTypes::RenderInfo *p_render_info, const Size2i &p_viewport_size, const Transform3D &p_main_cam_transform) {
+void RenderForwardClustered::_render_shadow_pass(RID p_light, RID p_shadow_atlas, int p_pass, const PagedArray<RenderGeometryInstance *> &p_instances, float p_lod_distance_multiplier, float p_screen_mesh_lod_threshold, bool p_open_pass, bool p_close_pass, bool p_clear_region, RenderingServerTypes::RenderInfo *p_render_info, const Size2i &p_viewport_size, const Transform3D &p_main_cam_transform, const RendererSceneRender::RenderShadowData *p_cache) {
 	RendererRD::LightStorage *light_storage = RendererRD::LightStorage::get_singleton();
 
 	ERR_FAIL_COND(!light_storage->owns_light_instance(p_light));
 
 	RID base = light_storage->light_instance_get_base_light(p_light);
+
+	// starfall (0035): a rectangle of a kept map (servers/rendering/shadow_cache.h): the cached casters, drawn by the
+	// rectangle's own camera into its place in the kept map, which is cleared first
+	if (p_cache && p_cache->cache_kind == RendererSceneRender::RenderShadowData::CACHE_RECT && light_storage->light_get_type(base) == RSE::LIGHT_DIRECTIONAL) {
+		const int kept_size = light_storage->get_directional_light_shadow_size(p_light);
+		RID kept_fb = light_storage->shadow_kept_get_fb(p_light, p_pass, p_cache->cache_map, kept_size);
+		ERR_FAIL_COND(kept_fb.is_null());
+		shadow_cluster_view = p_cache->cache_view;
+		const bool pancake = light_storage->light_get_param(base, RSE::LIGHT_PARAM_SHADOW_PANCAKE_SIZE) > 0;
+		_render_shadow_append(kept_fb, p_instances, p_cache->cache_projection, p_cache->cache_transform, p_cache->cache_zfar, 0, 0, light_storage->light_get_reverse_cull_face_mode(base), false, false, pancake, p_lod_distance_multiplier, p_screen_mesh_lod_threshold, p_cache->cache_rect, true, true, false, false, p_render_info, p_viewport_size, p_main_cam_transform);
+		return;
+	}
 
 	Rect2i atlas_rect;
 	uint32_t atlas_size = 1;
@@ -2895,6 +2908,30 @@ void RenderForwardClustered::_render_shadow_pass(RID p_light, RID p_shadow_atlas
 		}
 
 	} else {
+		// starfall (0035): a cascade over its kept map: the map copied into the cascade's rectangle first, its depth turned
+		// to the cascade's, then the other casters drawn over it
+		if (p_cache && p_cache->cache_kind == RendererSceneRender::RenderShadowData::CACHE_OVER) {
+			RID kept = light_storage->shadow_kept_get_texture(p_light, p_pass, p_cache->cache_map);
+			if (kept.is_valid()) {
+				SceneState::ShadowPass copy;
+				copy.element_from = 0;
+				copy.element_count = 0;
+				copy.pass_mode = PASS_MODE_SHADOW;
+				copy.lod_distance_multiplier = 0.0f;
+				copy.screen_mesh_lod_threshold = 0.0f;
+				copy.framebuffer = render_fb;
+				copy.rect = atlas_rect;
+				copy.clear_depth = false;
+				copy.flip_cull = false;
+				copy.uniform_buffer_index = 0;
+				copy.copy_kept = kept;
+				copy.copy_offset = p_cache->cache_offset;
+				copy.copy_size = light_storage->get_directional_light_shadow_size(p_light);
+				copy.copy_a = p_cache->cache_a;
+				copy.copy_b = p_cache->cache_b;
+				scene_state.shadow_passes.push_back(copy);
+			}
+		}
 		//render shadow
 		_render_shadow_append(render_fb, p_instances, light_projection, light_transform, zfar, 0, 0, reverse_cull_face, using_dual_paraboloid, using_dual_paraboloid_flip, use_pancake, p_lod_distance_multiplier, p_screen_mesh_lod_threshold, atlas_rect, flip_y, p_clear_region, p_open_pass, p_close_pass, p_render_info, p_viewport_size, p_main_cam_transform);
 	}
@@ -2998,6 +3035,9 @@ void RenderForwardClustered::_render_shadow_process() {
 	for (uint32_t i = 0; i < scene_state.shadow_passes.size(); i++) {
 		//render passes need to be configured after instance buffer is done, since they need the latest version
 		SceneState::ShadowPass &shadow_pass = scene_state.shadow_passes[i];
+		if (shadow_pass.copy_kept.is_valid()) {
+			continue; // starfall (0035): a copy draws no elements
+		}
 		shadow_pass.rp_uniform_set = _setup_render_pass_uniform_set(RENDER_LIST_SECONDARY, nullptr, RID(), RendererRD::MaterialStorage::get_singleton()->samplers_rd_get_default(), shadow_pass.uniform_buffer_index, false);
 	}
 
@@ -3007,6 +3047,11 @@ void RenderForwardClustered::_render_shadow_end() {
 	RD::get_singleton()->draw_command_begin_label("Shadow Render");
 
 	for (SceneState::ShadowPass &shadow_pass : scene_state.shadow_passes) {
+		if (shadow_pass.copy_kept.is_valid()) {
+			// starfall (0035): a kept map into a cascade's rectangle
+			copy_effects->copy_kept_shadow(shadow_pass.copy_kept, shadow_pass.framebuffer, shadow_pass.rect, shadow_pass.copy_offset, shadow_pass.copy_size, shadow_pass.copy_a, shadow_pass.copy_b);
+			continue;
+		}
 		RenderListParameters render_list_parameters(render_list[RENDER_LIST_SECONDARY].elements.ptr() + shadow_pass.element_from, render_list[RENDER_LIST_SECONDARY].element_info.ptr() + shadow_pass.element_from, shadow_pass.element_count, shadow_pass.flip_cull, shadow_pass.pass_mode, 0, true, false, shadow_pass.rp_uniform_set, false, Vector2(), shadow_pass.lod_distance_multiplier, shadow_pass.screen_mesh_lod_threshold, 1, shadow_pass.element_from);
 		render_list_parameters.cluster_view = shadow_pass.cluster_view;
 		_render_list_with_draw_list(&render_list_parameters, shadow_pass.framebuffer, shadow_pass.clear_depth ? RD::DRAW_CLEAR_DEPTH : RD::DRAW_DEFAULT_ALL, Vector<Color>(), 0.0f, 0, shadow_pass.rect);

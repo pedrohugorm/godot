@@ -450,6 +450,16 @@ private:
 		int current_light = 0;
 	} directional_shadow;
 
+	// starfall (0035): a directional light's kept maps (servers/rendering/shadow_cache.h), two a cascade, each the
+	// cascade's size; made when first drawn into, freed with the light instance or when the size changes
+	struct ShadowKept {
+		int size = 0;
+		RID depth[4][2];
+		RID fb[4][2];
+	};
+	HashMap<RID, ShadowKept> shadow_kept;
+	void _shadow_kept_free(ShadowKept &p_kept);
+
 	/* SHADOW CUBEMAPS */
 
 	struct ShadowCubemap {
@@ -1187,6 +1197,10 @@ public:
 	_FORCE_INLINE_ void directional_shadow_increase_current_light() {
 		directional_shadow.current_light++;
 	}
+
+	// starfall (0035): a kept map's framebuffer and texture (D32, p_size a side), made on first use
+	RID shadow_kept_get_fb(RID p_light_instance, int p_cascade, int p_map, int p_size);
+	RID shadow_kept_get_texture(RID p_light_instance, int p_cascade, int p_map);
 
 	/* SHADOW CUBEMAPS */
 
