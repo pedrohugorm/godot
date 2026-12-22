@@ -2501,7 +2501,7 @@ void RendererSceneCull::_light_instance_setup_directional_shadow(int p_shadow_in
 				const ShadowCache::Map &m = k.maps[r.map];
 				cc.rects[cc.rect_count] = r;
 				cc.rect_frustums[cc.rect_count] = Frustum(ShadowCache::rect_planes(m, k.texel, r));
-				ShadowCache::rect_camera(m, k.texel, r, cc.rect_projections[cc.rect_count], cc.rect_transforms[cc.rect_count]);
+				ShadowCache::rect_camera(m, k.texel, r, (int64_t)texture_size, cc.rect_projections[cc.rect_count], cc.rect_transforms[cc.rect_count]);
 				cc.rect_ranges[cc.rect_count] = m.range;
 				cc.rect_count++;
 			}

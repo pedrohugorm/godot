@@ -461,6 +461,9 @@ private:
 			Vector2i copy_offset;
 			int copy_size = 0;
 			float copy_a = 0.0f, copy_b = 0.0f;
+			// starfall (0046): the viewport a kept map's rectangle is drawn through (the whole map), the rectangle its
+			// scissor; none for every other pass
+			Rect2i viewport;
 		};
 
 		LocalVector<ShadowPass> shadow_passes;

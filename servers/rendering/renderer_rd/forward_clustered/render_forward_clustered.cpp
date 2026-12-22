@@ -2722,6 +2722,7 @@ void RenderForwardClustered::_render_shadow_pass(RID p_light, RID p_shadow_atlas
 		shadow_cluster_view = p_cache->cache_view;
 		const bool pancake = light_storage->light_get_param(base, RSE::LIGHT_PARAM_SHADOW_PANCAKE_SIZE) > 0;
 		_render_shadow_append(kept_fb, p_instances, p_cache->cache_projection, p_cache->cache_transform, p_cache->cache_zfar, 0, 0, light_storage->light_get_reverse_cull_face_mode(base), false, false, pancake, p_lod_distance_multiplier, p_screen_mesh_lod_threshold, p_cache->cache_rect, true, true, false, false, p_render_info, p_viewport_size, p_main_cam_transform);
+		scene_state.shadow_passes[scene_state.shadow_passes.size() - 1].viewport = Rect2i(0, 0, kept_size, kept_size); // starfall (0046)
 		return;
 	}
 
@@ -3054,6 +3055,18 @@ void RenderForwardClustered::_render_shadow_end() {
 		}
 		RenderListParameters render_list_parameters(render_list[RENDER_LIST_SECONDARY].elements.ptr() + shadow_pass.element_from, render_list[RENDER_LIST_SECONDARY].element_info.ptr() + shadow_pass.element_from, shadow_pass.element_count, shadow_pass.flip_cull, shadow_pass.pass_mode, 0, true, false, shadow_pass.rp_uniform_set, false, Vector2(), shadow_pass.lod_distance_multiplier, shadow_pass.screen_mesh_lod_threshold, 1, shadow_pass.element_from);
 		render_list_parameters.cluster_view = shadow_pass.cluster_view;
+		if (shadow_pass.viewport.has_area()) {
+			// starfall (0046): a kept map's rectangle, drawn through the whole map's viewport (its camera is the map's,
+			// servers/rendering/shadow_cache.h rect_camera) and cut to the rectangle by the scissor
+			RD::FramebufferFormatID fb_format = RD::get_singleton()->framebuffer_get_format(shadow_pass.framebuffer);
+			render_list_parameters.framebuffer_format = fb_format;
+			RD::DrawListID draw_list = RD::get_singleton()->draw_list_begin(shadow_pass.framebuffer, shadow_pass.clear_depth ? RD::DRAW_CLEAR_DEPTH : RD::DRAW_DEFAULT_ALL, Vector<Color>(), 0.0f, 0, shadow_pass.rect);
+			RD::get_singleton()->draw_list_set_viewport(draw_list, shadow_pass.viewport);
+			RD::get_singleton()->draw_list_enable_scissor(draw_list, shadow_pass.rect);
+			_render_list(draw_list, fb_format, &render_list_parameters, 0, render_list_parameters.element_count);
+			RD::get_singleton()->draw_list_end();
+			continue;
+		}
 		_render_list_with_draw_list(&render_list_parameters, shadow_pass.framebuffer, shadow_pass.clear_depth ? RD::DRAW_CLEAR_DEPTH : RD::DRAW_DEFAULT_ALL, Vector<Color>(), 0.0f, 0, shadow_pass.rect);
 	}
 

@@ -79,22 +79,28 @@ inline Vector<Plane> rect_planes(const Map &p_map, double p_texel, const Rect &p
 	return planes;
 }
 
-// the camera that draws a rectangle of a kept map: centred on it, at the map's top, looking down the light
-inline void rect_camera(const Map &p_map, double p_texel, const Rect &p_rect, Projection &r_projection, Transform3D &r_transform) {
-	const Vector3 x = p_map.basis.get_column(Vector3::AXIS_X).normalized();
-	const Vector3 y = p_map.basis.get_column(Vector3::AXIS_Y).normalized();
-	const Vector3 z = p_map.basis.get_column(Vector3::AXIS_Z).normalized();
-	const double half_x = (p_rect.u1 - p_rect.u0) * p_texel * 0.5;
-	const double half_y = (p_rect.v1 - p_rect.v0) * p_texel * 0.5;
-	r_projection.set_orthogonal(-half_x, half_x, -half_y, half_y, 0, p_map.range);
-	r_transform.basis = Basis(x, y, z);
-	r_transform.origin = x * ((p_rect.u0 + p_rect.u1) * 0.5 * p_texel) + y * ((p_rect.v0 + p_rect.v1) * 0.5 * p_texel) + z * p_map.z_top;
-}
-
 // a world texel's place in a kept map of p_size texels a side
 inline int64_t wrap(int64_t p_t, int64_t p_size) {
 	const int64_t m = p_t % p_size;
 	return m < 0 ? m + p_size : m;
+}
+
+// the camera that draws a rectangle of a kept map (0046): the whole map's, over the block of p_size x p_size world
+// texels the rectangle lies in (rectangles never cross where the map wraps), at the map's top, looking down the light.
+// Drawn with the map as its viewport and the rectangle as its scissor, a texel's depth and coverage are the same
+// whichever rectangle redraws it, as Nanite rasterizes every page of a virtual shadow map with the map's one
+// projection, moved to its physical page by whole texels (NaniteRasterizer.usf, Raster.vTranslation). A camera of the
+// rectangle's own rounded a texel's coverage differently with each partition: a map redrawn in pieces was not the
+// map drawn whole (1 px, building_rooms_miss_nothing).
+inline void rect_camera(const Map &p_map, double p_texel, const Rect &p_rect, int64_t p_size, Projection &r_projection, Transform3D &r_transform) {
+	const Vector3 x = p_map.basis.get_column(Vector3::AXIS_X).normalized();
+	const Vector3 y = p_map.basis.get_column(Vector3::AXIS_Y).normalized();
+	const Vector3 z = p_map.basis.get_column(Vector3::AXIS_Z).normalized();
+	const double half = p_size * p_texel * 0.5;
+	const int64_t bu = p_rect.u0 - wrap(p_rect.u0, p_size), bv = p_rect.v0 - wrap(p_rect.v0, p_size);
+	r_projection.set_orthogonal(-half, half, -half, half, 0, p_map.range);
+	r_transform.basis = Basis(x, y, z);
+	r_transform.origin = x * ((bu + p_size * 0.5) * p_texel) + y * ((bv + p_size * 0.5) * p_texel) + z * p_map.z_top;
 }
 
 } // namespace ShadowCache
