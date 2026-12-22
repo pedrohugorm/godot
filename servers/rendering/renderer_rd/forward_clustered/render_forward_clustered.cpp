@@ -2144,7 +2144,16 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 				if (!is_reflection_probe) {
 					RID texture = RendererRD::TextureStorage::get_singleton()->render_target_get_rd_texture(rb->get_render_target());
 					bool convert_to_linear = !RendererRD::TextureStorage::get_singleton()->render_target_is_using_hdr(rb->get_render_target());
-					copy_effects->copy_to_fb_rect(texture, color_only_framebuffer, Rect2i(), false, false, false, false, RID(), false, false, convert_to_linear);
+					// starfall (0047): the canvas under the scene goes into the part of the buffers drawn this frame (dynamic
+					// resolution, 0030), as everything over it does; over the whole buffer it was magnified about the corner
+					Rect2i part;
+					bool downscale = false;
+					if (rb->is_render_partial()) {
+						part = Rect2i(Point2i(), rb->get_render_size());
+						const Size2i canvas = RendererRD::TextureStorage::get_singleton()->render_target_get_size(rb->get_render_target());
+						downscale = part.size.x < canvas.x || part.size.y < canvas.y;
+					}
+					copy_effects->copy_to_fb_rect(texture, color_only_framebuffer, part, false, false, false, false, RID(), false, false, convert_to_linear, false, Rect2(), 1.0, true, downscale);
 				}
 				load_color = true;
 			} break;
