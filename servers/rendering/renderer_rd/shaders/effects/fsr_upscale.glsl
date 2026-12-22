@@ -114,6 +114,10 @@ void FsrRcasInputH(inout AH1 r, inout AH1 g, inout AH1 b) {}
 
 #endif
 
+// starfall (0045): RCAS's noise term (AMD's FSR_RCAS_DENOISE) halves the sharpening where the centre texel stands
+// alone above or below its four neighbours. Without it a sub-pixel glint on a dark rock's limb (about 0.4) came out as
+// a white dot (0.8) at every dynamic-resolution fraction, 1 included, since FSR 1 runs at all of them (0044).
+#define FSR_RCAS_DENOISE 1
 #include "thirdparty/amd-fsr/ffx_fsr1.h"
 
 void fsr_easu_pass(AU2 pos) {
