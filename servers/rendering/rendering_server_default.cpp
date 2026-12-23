@@ -111,6 +111,12 @@ void RenderingServerDefault::_draw(bool p_swap_buffers, double frame_step) {
 	GodotProfileZoneGrouped(_profile_zone, "canvas_render->update");
 	RSG::canvas_render->update();
 
+	// starfall (0049): the viewports are drawn and no script runs until the frame is handed over and the wait for the
+	// screen is done: the time for what would hold the scripts up (a garbage collection)
+	if (p_swap_buffers) {
+		emit_signal(SNAME("frame_pre_wait"));
+	}
+
 	GodotProfileZoneGrouped(_profile_zone, "rasterizer->end_frame");
 	RSG::rasterizer->end_frame(p_swap_buffers);
 
