@@ -2406,6 +2406,11 @@ Error RenderingDeviceDriverD3D12::fence_wait(FenceID p_fence) {
 	return (res == WAIT_FAILED) ? FAILED : OK;
 }
 
+bool RenderingDeviceDriverD3D12::fence_is_signaled(FenceID p_fence) {
+	FenceInfo *fence = (FenceInfo *)(p_fence.id);
+	return fence->d3d_fence->GetCompletedValue() >= fence->fence_value;
+}
+
 void RenderingDeviceDriverD3D12::fence_free(FenceID p_fence) {
 	FenceInfo *fence = (FenceInfo *)(p_fence.id);
 	CloseHandle(fence->event_handle);

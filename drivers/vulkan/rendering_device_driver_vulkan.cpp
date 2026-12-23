@@ -3078,6 +3078,11 @@ Error RenderingDeviceDriverVulkan::fence_wait(FenceID p_fence) {
 	return OK;
 }
 
+bool RenderingDeviceDriverVulkan::fence_is_signaled(FenceID p_fence) {
+	Fence *fence = (Fence *)(p_fence.id);
+	return vkGetFenceStatus(vk_device, fence->vk_fence) == VK_SUCCESS;
+}
+
 void RenderingDeviceDriverVulkan::fence_free(FenceID p_fence) {
 	Fence *fence = (Fence *)(p_fence.id);
 	vkDestroyFence(vk_device, fence->vk_fence, VKC::get_allocation_callbacks(VK_OBJECT_TYPE_FENCE));

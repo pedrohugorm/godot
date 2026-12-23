@@ -390,6 +390,7 @@ private:
 public:
 	virtual FenceID fence_create() override;
 	virtual Error fence_wait(FenceID p_fence) override;
+	virtual bool fence_is_signaled(FenceID p_fence) override;
 	virtual void fence_free(FenceID p_fence) override;
 
 private:

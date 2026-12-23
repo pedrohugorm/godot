@@ -409,6 +409,8 @@ public:
 
 	virtual FenceID fence_create() = 0;
 	virtual Error fence_wait(FenceID p_fence) = 0;
+	// Whether fence_wait() would return at once. The fence must have been submitted, and is still to be waited on.
+	virtual bool fence_is_signaled(FenceID p_fence) = 0;
 	virtual void fence_free(FenceID p_fence) = 0;
 
 	/********************/

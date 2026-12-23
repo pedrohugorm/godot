@@ -77,6 +77,19 @@ Error RenderingDeviceDriverMetal::FenceSemaphore::wait(uint32_t p_timeout_ms) {
 	return OK;
 }
 
+bool RenderingDeviceDriverMetal::FenceEvent::is_signaled() {
+	return event->signaledValue() >= value;
+}
+
+bool RenderingDeviceDriverMetal::FenceSemaphore::is_signaled() {
+	if (dispatch_semaphore_wait(semaphore, DISPATCH_TIME_NOW) != 0) {
+		return false;
+	}
+	// Given back for the wait.
+	dispatch_semaphore_signal(semaphore);
+	return true;
+}
+
 #pragma mark - Constructor / Destructor
 
 RenderingDeviceDriverMetal::RenderingDeviceDriverMetal(RenderingContextDriverMetal *p_context_driver) :
@@ -163,6 +176,11 @@ RDD::FenceID RenderingDeviceDriverMetal::fence_create() {
 Error RenderingDeviceDriverMetal::fence_wait(FenceID p_fence) {
 	Fence *fence = (Fence *)(p_fence.id);
 	return fence->wait(1000);
+}
+
+bool RenderingDeviceDriverMetal::fence_is_signaled(FenceID p_fence) {
+	Fence *fence = (Fence *)(p_fence.id);
+	return fence->is_signaled();
 }
 
 void RenderingDeviceDriverMetal::fence_free(FenceID p_fence) {

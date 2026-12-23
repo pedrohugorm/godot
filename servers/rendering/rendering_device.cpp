@@ -2148,6 +2148,11 @@ Error RenderingDevice::_texture_initialize(RID p_texture, uint32_t p_layer, cons
 		const bool copy_pass = (pass == 1);
 		if (copy_pass) {
 			transfer_worker = _acquire_transfer_worker(staging_local_offset, required_align, staging_worker_offset);
+			if (texture->transfer_worker_index >= 0 && texture->transfer_worker_index != (int32_t)transfer_worker->index) {
+				// The layers before this one were given to another worker, and the texture only remembers the last.
+				// That one is submitted with the next frame too, or those layers would stay empty.
+				_check_transfer_worker_operation(texture->transfer_worker_index, texture->transfer_worker_operation);
+			}
 			texture->transfer_worker_index = transfer_worker->index;
 
 			{
@@ -7131,12 +7136,18 @@ static uint32_t _get_alignment_offset(uint32_t p_offset, uint32_t p_required_ali
 }
 
 RenderingDevice::TransferWorker *RenderingDevice::_acquire_transfer_worker(uint32_t p_transfer_size, uint32_t p_required_align, uint32_t &r_staging_offset) {
-	// Find the first worker that is not currently executing anything and has enough size for the transfer.
-	// If no workers are available, we make a new one. If we're not allowed to make new ones, we wait until one of them is available.
+	// Find the smallest worker that is not currently executing anything and has enough size for the transfer.
+	// If none can take it without waiting on the GPU, we make a new one. If we're not allowed to make new ones, we wait until one of them is available.
+	enum {
+		CANDIDATE_FITS, // Takes the transfer as it is.
+		CANDIDATE_GROWS, // Holds nothing: only its staging buffer is made again, larger.
+		CANDIDATE_FULL, // Has transfers of this frame and no room: would be submitted and waited for.
+		CANDIDATE_BUSY, // The GPU is not done with it: would be waited for.
+		CANDIDATE_NONE,
+	};
 	TransferWorker *transfer_worker = nullptr;
 	uint32_t available_list_index = 0;
-	bool transfer_worker_busy = true;
-	bool transfer_worker_full = true;
+	uint32_t transfer_worker_rank = CANDIDATE_NONE;
 	{
 		MutexLock pool_lock(transfer_worker_pool_mutex);
 
@@ -7152,28 +7163,23 @@ RenderingDevice::TransferWorker *RenderingDevice::_acquire_transfer_worker(uint3
 			TransferWorker *candidate_worker = transfer_worker_pool[worker_index];
 			candidate_worker->thread_mutex.lock();
 
-			// Figure out if the worker can fit the transfer.
-			uint32_t alignment_offset = _get_alignment_offset(candidate_worker->staging_buffer_size_in_use, p_required_align);
-			uint32_t required_size = candidate_worker->staging_buffer_size_in_use + p_transfer_size + alignment_offset;
-			bool candidate_worker_busy = candidate_worker->submitted;
-			bool candidate_worker_full = required_size > candidate_worker->staging_buffer_size_allocated;
-			bool pick_candidate = false;
-			if (!candidate_worker_busy && !candidate_worker_full) {
-				// A worker that can fit the transfer and is not waiting for a previous execution is the best possible candidate.
-				pick_candidate = true;
-			} else if (!candidate_worker_busy) {
-				// The worker can't fit the transfer but it's not currently doing anything.
-				// We pick it as a possible candidate if the current one is busy.
-				pick_candidate = transfer_worker_busy;
-			} else if (!candidate_worker_full) {
-				// The worker can fit the transfer but it's currently executing previous work.
-				// We pick it as a possible candidate if the current one is both busy and full.
-				pick_candidate = transfer_worker_busy && transfer_worker_full;
-			} else if (transfer_worker == nullptr) {
-				// The worker can't fit the transfer and it's currently executing work, so it's the worst candidate.
-				// We only pick if no candidate has been picked yet.
-				pick_candidate = true;
+			// Figure out if the worker can fit the transfer, asking the GPU if it's done with what was submitted.
+			uint32_t candidate_rank;
+			if (candidate_worker->submitted && !driver->fence_is_signaled(candidate_worker->command_fence)) {
+				candidate_rank = CANDIDATE_BUSY;
+			} else {
+				uint32_t size_in_use = candidate_worker->submitted ? 0 : candidate_worker->staging_buffer_size_in_use;
+				uint32_t required_size = size_in_use + p_transfer_size + _get_alignment_offset(size_in_use, p_required_align);
+				if (required_size <= candidate_worker->staging_buffer_size_allocated) {
+					candidate_rank = CANDIDATE_FITS;
+				} else {
+					candidate_rank = size_in_use == 0 ? CANDIDATE_GROWS : CANDIDATE_FULL;
+				}
 			}
+
+			// The smallest of those that fit, so large staging buffers are left for large transfers and stay few.
+			bool pick_candidate = candidate_rank < transfer_worker_rank ||
+					(candidate_rank == CANDIDATE_FITS && transfer_worker_rank == CANDIDATE_FITS && candidate_worker->staging_buffer_size_allocated < transfer_worker->staging_buffer_size_allocated);
 
 			if (pick_candidate) {
 				if (transfer_worker != nullptr) {
@@ -7183,18 +7189,18 @@ RenderingDevice::TransferWorker *RenderingDevice::_acquire_transfer_worker(uint3
 
 				// Keep the lock active for this worker.
 				transfer_worker = candidate_worker;
-				transfer_worker_busy = candidate_worker_busy;
-				transfer_worker_full = candidate_worker_full;
+				transfer_worker_rank = candidate_rank;
 				available_list_index = i;
-
-				if (!transfer_worker_busy && !transfer_worker_full) {
-					// Best possible candidate, stop searching early.
-					break;
-				}
 			} else {
 				// Release the lock for the candidate.
 				candidate_worker->thread_mutex.unlock();
 			}
+		}
+
+		if (transfer_worker != nullptr && transfer_worker_rank >= CANDIDATE_FULL && !transfer_worker_pool_full) {
+			// Using it would hold this thread until the GPU is done, a whole frame if it's behind. Make a new one instead.
+			transfer_worker->thread_mutex.unlock();
+			transfer_worker = nullptr;
 		}
 
 		if (transfer_worker != nullptr) {
@@ -7241,7 +7247,7 @@ RenderingDevice::TransferWorker *RenderingDevice::_acquire_transfer_worker(uint3
 		alignment_offset = 0;
 
 		// If the staging buffer can't fit the transfer, we recreate the buffer.
-		const uint32_t expected_buffer_size_minimum = 16 * 1024;
+		const uint32_t expected_buffer_size_minimum = 1024 * 1024;
 		uint32_t expected_buffer_size = MAX(transfer_worker->max_transfer_size, expected_buffer_size_minimum);
 		if (expected_buffer_size > transfer_worker->staging_buffer_size_allocated) {
 			if (transfer_worker->staging_buffer.id != 0) {
@@ -8442,8 +8448,9 @@ Error RenderingDevice::initialize(RenderingContextDriver *p_context, DisplayServ
 		present_queue_family = main_queue_family;
 	}
 
-	// Use the processor count as the max amount of transfer workers that can be created.
-	transfer_worker_pool_max_size = OS::get_singleton()->get_processor_count();
+	// The max amount of transfer workers that can be created. Those of the frames the GPU isn't done with can't be used, so
+	// there's one per processor for each of those frames and the one being recorded.
+	transfer_worker_pool_max_size = OS::get_singleton()->get_processor_count() * (frame_count + 1);
 
 	// Pre-allocate to avoid locking a mutex when indexing into them.
 	transfer_worker_pool.resize(transfer_worker_pool_max_size);

@@ -46,6 +46,7 @@ class API_AVAILABLE(macos(11.0), ios(14.0), tvos(14.0)) RenderingDeviceDriverMet
 	struct Fence {
 		virtual void signal(MTL::CommandBuffer *p_cmd_buffer) = 0;
 		virtual Error wait(uint32_t p_timeout_ms) = 0;
+		virtual bool is_signaled() = 0;
 		virtual ~Fence() = default;
 	};
 
@@ -56,6 +57,7 @@ class API_AVAILABLE(macos(11.0), ios(14.0), tvos(14.0)) RenderingDeviceDriverMet
 				event(p_event) {}
 		void signal(MTL::CommandBuffer *p_cb) override;
 		Error wait(uint32_t p_timeout_ms) override;
+		bool is_signaled() override;
 	};
 
 	struct FenceSemaphore : Fence {
@@ -64,6 +66,7 @@ class API_AVAILABLE(macos(11.0), ios(14.0), tvos(14.0)) RenderingDeviceDriverMet
 				semaphore(dispatch_semaphore_create(0)) {}
 		void signal(MTL::CommandBuffer *p_cb) override;
 		Error wait(uint32_t p_timeout_ms) override;
+		bool is_signaled() override;
 	};
 
 	struct Semaphore {
@@ -89,6 +92,7 @@ public:
 
 	FenceID fence_create() override;
 	Error fence_wait(FenceID p_fence) override;
+	bool fence_is_signaled(FenceID p_fence) override;
 	void fence_free(FenceID p_fence) override;
 
 	SemaphoreID semaphore_create() override;
