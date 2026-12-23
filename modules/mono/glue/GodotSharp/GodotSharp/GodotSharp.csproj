@@ -12,6 +12,11 @@
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
 
     <AnalysisMode>Recommended</AnalysisMode>
+
+    <!-- Optimized in Debug too: the editor binary runs every game on the Debug API, and the runtime neither optimizes a
+         debuggable assembly's methods nor inlines them into a caller of another, so each vector operator was a call.
+         DEBUG and its checks stay. -->
+    <Optimize>true</Optimize>
   </PropertyGroup>
 
   <PropertyGroup>
