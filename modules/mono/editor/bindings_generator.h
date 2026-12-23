@@ -356,7 +356,8 @@ class BindingsGenerator {
 		 * %0: [c_type_out] of the return type
 		 * %1: name of the variable to be returned
 		 * %2: [name] of the return type
-		 * %3-4: reserved
+		 * %3: reserved
+		 * %4: parameter declaration (e.g.: "Type ret =") or return statement (e.g.: "return")
 		 * %5: indentation text
 		 */
 		String c_out;
@@ -419,7 +420,7 @@ class BindingsGenerator {
 		 * %1: internal method call arguments without surrounding parenthesis
 		 * %2: [cs_type] of the return type
 		 * %3: [c_type_out] of the return type
-		 * %4: reserved
+		 * %4: parameter declaration (e.g.: "Type ret =") or return statement (e.g.: "return")
 		 * %5: indentation text
 		 */
 		String cs_out;
@@ -445,6 +446,11 @@ class BindingsGenerator {
 		 * %2: [name] of this type
 		 */
 		String cs_managed_to_variant;
+
+		/**
+		 * The parameter of this type needs `GC.KeepAlive` after unmanaged call to keep it alive.
+		 */
+		bool cs_keep_alive;
 
 		const DocData::ClassDoc *class_doc = nullptr;
 
@@ -617,6 +623,7 @@ class BindingsGenerator {
 			static String default_cs_managed_to_variant = "VariantUtils.CreateFrom<%1>(%0)";
 			cs_variant_to_managed = default_cs_variant_to_managed;
 			cs_managed_to_variant = default_cs_managed_to_variant;
+			cs_keep_alive = false;
 		}
 	};
 
