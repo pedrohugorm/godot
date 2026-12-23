@@ -1782,6 +1782,7 @@ void ArrayMesh::_recompute_aabb() {
 // TODO: Need to add binding to add_surface using future MeshSurfaceData object.
 void ArrayMesh::add_surface(BitField<ArrayFormat> p_format, PrimitiveType p_primitive, const Vector<uint8_t> &p_array, const Vector<uint8_t> &p_attribute_array, const Vector<uint8_t> &p_skin_array, int p_vertex_count, const Vector<uint8_t> &p_index_array, int p_index_count, const AABB &p_aabb, const Vector<uint8_t> &p_blend_shape_data, const Vector<AABB> &p_bone_aabbs, const Vector<RenderingServerTypes::SurfaceData::LOD> &p_lods, const Vector4 p_uv_scale) {
 	ERR_FAIL_COND(surfaces.size() == RSE::MAX_MESH_SURFACES);
+	_create_if_empty();
 
 	Surface s;
 	s.aabb = p_aabb;
@@ -1809,18 +1810,7 @@ void ArrayMesh::add_surface(BitField<ArrayFormat> p_format, PrimitiveType p_prim
 	sd.lods = p_lods;
 	sd.uv_scale = p_uv_scale;
 
-	if (!mesh.is_valid()) {
-		// starfall (0048): a mesh's first surface makes the mesh with it, as _set_surfaces (a mesh loaded on a thread) does,
-		// so a thread uploads what it makes. mesh_create and mesh_add_surface from a thread only queue the upload, and the
-		// main thread's next call to the renderer ran every one queued: a city's meshes were one 423 ms frame.
-		Vector<RenderingServerTypes::SurfaceData> first;
-		first.push_back(sd);
-		mesh = RS::get_singleton()->mesh_create_from_surfaces(first, blend_shapes.size());
-		RS::get_singleton()->mesh_set_blend_shape_mode(mesh, (RSE::BlendShapeMode)blend_shape_mode);
-		RS::get_singleton()->mesh_set_path(mesh, get_path());
-	} else {
-		RenderingServer::get_singleton()->mesh_add_surface(mesh, sd);
-	}
+	RenderingServer::get_singleton()->mesh_add_surface(mesh, sd);
 
 	clear_cache();
 	notify_property_list_changed();
