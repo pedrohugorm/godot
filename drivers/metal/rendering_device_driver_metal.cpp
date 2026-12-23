@@ -60,7 +60,9 @@
 #include "drivers/metal/pixel_formats.h"
 #include "drivers/metal/rendering_context_driver_metal.h"
 #include "drivers/metal/rendering_shader_container_metal.h"
+#include "servers/rendering/frame_waits.h"
 
+#include <QuartzCore/CABase.h>
 #include <Metal/Metal.hpp>
 #include <os/log.h>
 #include <os/signpost.h>
@@ -133,6 +135,7 @@ RDD::BufferID RenderingDeviceDriverMetal::buffer_create(uint64_t p_size, BitFiel
 	buf_info->metal_buffer = NS::TransferPtr(obj);
 
 	_track_resource(buf_info->metal_buffer.get());
+	_make_resident_ahead(buf_info->metal_buffer.get());
 
 	return BufferID(buf_info);
 }
@@ -146,6 +149,7 @@ void RenderingDeviceDriverMetal::buffer_free(BufferID p_buffer) {
 	BufferInfo *buf_info = (BufferInfo *)p_buffer.id;
 
 	_untrack_resource(buf_info->metal_buffer.get());
+	_end_resident_ahead(buf_info->metal_buffer.get());
 
 	if (buf_info->is_dynamic()) {
 		memdelete((MetalBufferDynamicInfo *)buf_info);
@@ -409,6 +413,7 @@ RDD::TextureID RenderingDeviceDriverMetal::texture_create(const TextureFormat &p
 	ERR_FAIL_NULL_V_MSG(obj, TextureID(), "Unable to create texture.");
 
 	_track_resource(obj);
+	_make_resident_ahead(obj);
 
 	return TextureID(reinterpret_cast<uint64_t>(obj));
 }
@@ -527,6 +532,7 @@ RDD::TextureID RenderingDeviceDriverMetal::texture_create_shared_from_slice(Text
 void RenderingDeviceDriverMetal::texture_free(TextureID p_texture) {
 	MTL::Texture *obj = reinterpret_cast<MTL::Texture *>(p_texture.id);
 	_untrack_resource(obj);
+	_end_resident_ahead(obj);
 	obj->release();
 }
 
@@ -2872,6 +2878,56 @@ void RenderingDeviceDriverMetal::_track_resource(MTL::Resource *p_resource) {
 void RenderingDeviceDriverMetal::_untrack_resource(MTL::Resource *p_resource) {
 	if (use_barriers) {
 		_residency_del.push_back(p_resource);
+	}
+}
+
+// starfall (0053): the first command buffer that uses a new resource waits while the system finds and wires its memory
+// (measured on an M4 Max: 30-35 ms for a 457 MB texture array), and every buffer after it on the queue waits behind it,
+// the frame's too. A thread other than the main one asks for the memory itself, before anything uses the resource
+// (MTLResidencySet requestResidency; llama.cpp does so for its models' buffers, ggml-metal-device.m).
+void RenderingDeviceDriverMetal::_make_resident_ahead(MTL::Resource *p_resource) {
+	if (p_resource->allocatedSize() < RESIDENT_AHEAD_FROM) {
+		return;
+	}
+	const double from = CACurrentMediaTime();
+	const bool main = Thread::is_main_thread();
+	if (!main && device_properties->features.supports_residency_sets) {
+		if (__builtin_available(macOS 15.0, iOS 18.0, tvOS 18.0, visionOS 2.0, *)) {
+			NS::SharedPtr<MTL::ResidencySetDescriptor> desc = NS::TransferPtr(MTL::ResidencySetDescriptor::alloc()->init());
+			desc->setInitialCapacity(1);
+			NS::Error *error = nullptr;
+			MTL::ResidencySet *set = device->newResidencySet(desc.get(), &error);
+			if (set != nullptr) {
+				set->addAllocation(p_resource);
+				set->commit();
+				set->requestResidency();
+				MutexLock lock(resident_ahead_mutex);
+				resident_ahead.insert(reinterpret_cast<uint64_t>(p_resource), set);
+			}
+		}
+	}
+	FrameWaits::note(main ? FrameWaits::MADE_MAIN : FrameWaits::MADE, from, CACurrentMediaTime(), double(p_resource->allocatedSize()));
+}
+
+void RenderingDeviceDriverMetal::_end_resident_ahead(MTL::Resource *p_resource) {
+	if (p_resource->allocatedSize() < RESIDENT_AHEAD_FROM) {
+		return;
+	}
+	MTL::ResidencySet *set = nullptr;
+	{
+		MutexLock lock(resident_ahead_mutex);
+		HashMap<uint64_t, MTL::ResidencySet *>::Iterator found = resident_ahead.find(reinterpret_cast<uint64_t>(p_resource));
+		if (!found) {
+			return;
+		}
+		set = found->value;
+		resident_ahead.remove(found);
+	}
+	if (__builtin_available(macOS 15.0, iOS 18.0, tvOS 18.0, visionOS 2.0, *)) {
+		set->endResidency();
+		set->removeAllAllocations();
+		set->commit();
+		set->release();
 	}
 }
 

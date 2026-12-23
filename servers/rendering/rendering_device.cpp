@@ -7307,7 +7307,18 @@ void RenderingDevice::_submit_transfer_worker(TransferWorker *p_transfer_worker,
 }
 
 void RenderingDevice::_wait_for_transfer_worker(TransferWorker *p_transfer_worker) {
+	// starfall (0053): the wait is not made holding the worker's mutex where the frame needs nothing from it: its copies
+	// are on the queue the frame goes on, before it, and the driver orders the two by itself (Metal). A frame that used
+	// one of them stood behind this thread's wait in _submit_transfer_workers. The caller has taken the worker out of
+	// the list, so nobody records into it meanwhile.
+	const bool frame_goes_on = transfer_queue == main_queue && !driver->api_trait_get(RDD::API_TRAIT_HONORS_PIPELINE_BARRIERS);
+	if (frame_goes_on) {
+		p_transfer_worker->thread_mutex.unlock();
+	}
 	driver->fence_wait(p_transfer_worker->command_fence);
+	if (frame_goes_on) {
+		p_transfer_worker->thread_mutex.lock();
+	}
 	driver->command_pool_reset(p_transfer_worker->command_pool);
 	p_transfer_worker->staging_buffer_size_in_use = 0;
 	p_transfer_worker->submitted = false;

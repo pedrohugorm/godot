@@ -35,6 +35,9 @@
 #include "core/string/ustring.h"
 #include "drivers/metal/pixel_formats.h"
 #include "drivers/metal/rendering_context_driver_metal.h"
+#include "servers/rendering/frame_waits.h"
+
+#include <QuartzCore/CABase.h>
 
 namespace MTL3 {
 
@@ -175,7 +178,10 @@ RDD::FenceID RenderingDeviceDriverMetal::fence_create() {
 
 Error RenderingDeviceDriverMetal::fence_wait(FenceID p_fence) {
 	Fence *fence = (Fence *)(p_fence.id);
-	return fence->wait(1000);
+	const double from = CACurrentMediaTime();
+	const Error err = fence->wait(1000);
+	FrameWaits::note(FrameWaits::FENCE, from, CACurrentMediaTime()); // starfall: servers/rendering/frame_waits.h
+	return err;
 }
 
 bool RenderingDeviceDriverMetal::fence_is_signaled(FenceID p_fence) {

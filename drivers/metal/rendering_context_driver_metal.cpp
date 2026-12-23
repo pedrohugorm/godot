@@ -35,9 +35,11 @@
 #include "drivers/metal/metal3_objects.h"
 #include "drivers/metal/metal_objects_shared.h"
 #include "drivers/metal/rendering_device_driver_metal3.h"
+#include "servers/rendering/frame_waits.h"
 #include "servers/rendering/gpu_busy.h"
 #include "servers/rendering/present_times.h"
 
+#include <QuartzCore/CABase.h>
 #include <objc/message.h>
 #include <os/log.h>
 #include <os/signpost.h>
@@ -262,7 +264,10 @@ public:
 			if (src == nullptr) {
 				return;
 			}
+			const double asked = CACurrentMediaTime();
+			FrameWaits::print_late(asked);
 			CA::MetalDrawable *late = layer->nextDrawable();
+			FrameWaits::note(FrameWaits::DRAWABLE, asked, CACurrentMediaTime());
 			if (late == nullptr) {
 				// timed out (a second): the frame is not shown, as when acquiring timed out before
 				return;
@@ -274,9 +279,16 @@ public:
 			const NS::UInteger w = MIN(src->width(), dst->width()), h = MIN(src->height(), dst->height());
 			blit->copyFromTexture(src, 0, 0, MTL::Origin(0, 0, 0), MTL::Size(w, h, 1), dst, 0, 0, MTL::Origin(0, 0, 0));
 			blit->endEncoding();
-			late->addPresentedHandler([](MTL::Drawable *p_drawable) { PresentTimes::record(p_drawable->presentedTime()); });
+			late->addPresentedHandler([](MTL::Drawable *p_drawable) {
+				PresentTimes::record(p_drawable->presentedTime());
+				FrameWaits::note(FrameWaits::SHOWN, p_drawable->presentedTime(), CACurrentMediaTime());
+			});
 			// the copy is the frame's work too: counted in the GPU's busy time (0034) as the frame's buffers are
-			cb->addCompletedHandler([](MTL::CommandBuffer *p_cb) { GpuBusy::record(p_cb->GPUStartTime(), p_cb->GPUEndTime()); });
+			const double committed = CACurrentMediaTime();
+			cb->addCompletedHandler([committed](MTL::CommandBuffer *p_cb) {
+				GpuBusy::record(p_cb->GPUStartTime(), p_cb->GPUEndTime());
+				FrameWaits::note(FrameWaits::COPY, committed, p_cb->GPUStartTime(), p_cb->GPUEndTime());
+			});
 			if (vsync_mode != DisplayServerEnums::VSYNC_DISABLED) {
 				cb->presentDrawableAfterMinimumDuration(late, present_minimum_duration);
 			} else {

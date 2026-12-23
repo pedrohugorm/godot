@@ -98,6 +98,16 @@ protected:
 	/// Resources to be removed from the `main_residency_set`.
 	LocalVector<MTL::Resource *> _residency_del;
 
+	// starfall (0053): the large resources made off the main thread, each made resident by the thread that made it, with
+	// the set that keeps it so until it is freed
+	static constexpr uint64_t RESIDENT_AHEAD_FROM = 4 * 1024 * 1024;
+	Mutex resident_ahead_mutex;
+	GODOT_CLANG_WARNING_PUSH_AND_IGNORE("-Wunguarded-availability")
+	HashMap<uint64_t, MTL::ResidencySet *> resident_ahead;
+	GODOT_CLANG_WARNING_POP
+	void _make_resident_ahead(MTL::Resource *p_resource);
+	void _end_resident_ahead(MTL::Resource *p_resource);
+
 #pragma mark - Copy Queue
 
 	Mutex copy_queue_mutex;

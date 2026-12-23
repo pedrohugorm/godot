@@ -54,8 +54,10 @@
 #include "drivers/metal/pixel_formats.h"
 #include "drivers/metal/rendering_device_driver_metal3.h"
 #include "drivers/metal/rendering_shader_container_metal.h"
+#include "servers/rendering/frame_waits.h"
 #include "servers/rendering/gpu_busy.h"
 
+#include <QuartzCore/CABase.h>
 #include <algorithm>
 
 using namespace MTL3;
@@ -146,8 +148,10 @@ void MDCommandBuffer::commit() {
 		}
 	}
 	// starfall: the GPU's busy time, from the buffer's own start and end (servers/rendering/gpu_busy.h)
-	commandBuffer->addCompletedHandler([](MTL::CommandBuffer *p_cb) {
+	const double committed = CACurrentMediaTime();
+	commandBuffer->addCompletedHandler([committed](MTL::CommandBuffer *p_cb) {
 		GpuBusy::record(p_cb->GPUStartTime(), p_cb->GPUEndTime());
+		FrameWaits::note(FrameWaits::BUFFER, committed, p_cb->GPUStartTime(), p_cb->GPUEndTime());
 	});
 	commandBuffer->commit();
 	commandBuffer.reset();
