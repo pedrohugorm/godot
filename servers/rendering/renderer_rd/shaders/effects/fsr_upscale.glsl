@@ -120,18 +120,27 @@ void FsrRcasInputH(inout AH1 r, inout AH1 g, inout AH1 b) {}
 #define FSR_RCAS_DENOISE 1
 #include "thirdparty/amd-fsr/ffx_fsr1.h"
 
+// starfall (0054): a viewport with a transparent background keeps its alpha. Both passes wrote 1, so what lies under such
+// a viewport was black wherever it drew nothing. The alpha is the source's, bilinear at the same place as the colour's
+// taps are centred, and never from past the drawn part.
+float source_alpha(AU2 pos) {
+	const vec2 drawn = vec2(params.resolution_width, params.resolution_height);
+	const vec2 at = (vec2(pos) + 0.5) * drawn / vec2(params.upscaled_width, params.upscaled_height);
+	return textureLod(source_image, min(at, drawn - 0.5) / vec2(params.input_width, params.input_height), 0.0).a;
+}
+
 void fsr_easu_pass(AU2 pos) {
 #ifdef MODE_FSR_UPSCALE_NORMAL
 
 	AH3 Gamma2Color = AH3(0, 0, 0);
 	FsrEasuH(Gamma2Color, pos, Const0, Const1, Const2, Const3);
-	imageStore(fsr_image, ASU2(pos), AH4(Gamma2Color, 1));
+	imageStore(fsr_image, ASU2(pos), AH4(Gamma2Color, AH1(source_alpha(pos))));
 
 #else
 
 	AF3 Gamma2Color = AF3(0, 0, 0);
 	FsrEasuF(Gamma2Color, pos, Const0, Const1, Const2, Const3);
-	imageStore(fsr_image, ASU2(pos), AF4(Gamma2Color, 1));
+	imageStore(fsr_image, ASU2(pos), AF4(Gamma2Color, source_alpha(pos)));
 
 #endif
 }
@@ -141,13 +150,13 @@ void fsr_rcas_pass(AU2 pos) {
 
 	AH3 Gamma2Color = AH3(0, 0, 0);
 	FsrRcasH(Gamma2Color.r, Gamma2Color.g, Gamma2Color.b, pos, Const0);
-	imageStore(fsr_image, ASU2(pos), AH4(Gamma2Color, 1));
+	imageStore(fsr_image, ASU2(pos), AH4(Gamma2Color, AH1(texelFetch(source_image, ASU2(pos), 0).a)));
 
 #else
 
 	AF3 Gamma2Color = AF3(0, 0, 0);
 	FsrRcasF(Gamma2Color.r, Gamma2Color.g, Gamma2Color.b, pos, Const0);
-	imageStore(fsr_image, ASU2(pos), AF4(Gamma2Color, 1));
+	imageStore(fsr_image, ASU2(pos), AF4(Gamma2Color, texelFetch(source_image, ASU2(pos), 0).a));
 
 #endif
 }
