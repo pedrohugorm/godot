@@ -2142,6 +2142,12 @@ Error Main::setup(const char *execpath, int argc, char *argv[], bool p_second_ph
 			WorkerThreadPool::get_singleton()->init(-1, 0.75);
 		} else {
 			int worker_threads = GLOBAL_GET("threading/worker_pool/max_threads");
+			// starfall: one a logical core, but no more than this many. A pass handed to the pool (culling, occlusion rays, a
+			// physics step's jobs) wakes every thread there is for a few microseconds' work each.
+			int most_threads = GLOBAL_GET("threading/worker_pool/most_threads");
+			if (worker_threads < 0 && most_threads > 0) {
+				worker_threads = MIN(OS::get_singleton()->get_default_thread_pool_size(), most_threads);
+			}
 			float low_priority_ratio = GLOBAL_GET("threading/worker_pool/low_priority_thread_ratio");
 			WorkerThreadPool::get_singleton()->init(worker_threads, low_priority_ratio);
 		}
