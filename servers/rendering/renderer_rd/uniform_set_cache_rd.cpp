@@ -82,4 +82,13 @@ UniformSetCacheRD::~UniformSetCacheRD() {
 	if (cache_instances_used > 0) {
 		ERR_PRINT("At exit: " + itos(cache_instances_used) + " uniform set cache instance(s) still in use.");
 	}
+	// STARFALL: freed now, while the cache is here to be told. What is left (a game's own shader still holds it) is
+	// freed by RenderingDevice::finalize() otherwise, which calls back into this cache after it is gone.
+	for (uint32_t i = 0; i < HASH_TABLE_SIZE; i++) {
+		while (hash_table[i] != nullptr) {
+			Cache *first = hash_table[i];
+			RD::get_singleton()->free_rid(first->cache);
+			ERR_BREAK_MSG(hash_table[i] == first, "A cached uniform set was freed without its cache being told.");
+		}
+	}
 }
