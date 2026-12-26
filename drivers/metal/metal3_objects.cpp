@@ -56,6 +56,7 @@
 #include "drivers/metal/rendering_shader_container_metal.h"
 #include "servers/rendering/frame_waits.h"
 #include "servers/rendering/gpu_busy.h"
+#include "servers/rendering/gpu_stuck.h"
 
 #include <QuartzCore/CABase.h>
 #include <algorithm>
@@ -152,6 +153,9 @@ void MDCommandBuffer::commit() {
 	commandBuffer->addCompletedHandler([committed](MTL::CommandBuffer *p_cb) {
 		GpuBusy::record(p_cb->GPUStartTime(), p_cb->GPUEndTime());
 		FrameWaits::note(FrameWaits::BUFFER, committed, p_cb->GPUStartTime(), p_cb->GPUEndTime());
+		if (NS::Error *error = p_cb->error()) {
+			GpuStuck::report_failed("a frame's work", error->code(), error->localizedDescription()->utf8String());
+		}
 	});
 	commandBuffer->commit();
 	commandBuffer.reset();

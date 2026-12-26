@@ -61,6 +61,7 @@
 #include "drivers/metal/rendering_context_driver_metal.h"
 #include "drivers/metal/rendering_shader_container_metal.h"
 #include "servers/rendering/frame_waits.h"
+#include "servers/rendering/gpu_stuck.h"
 
 #include <QuartzCore/CABase.h>
 #include <Metal/Metal.hpp>
@@ -2587,8 +2588,23 @@ void RenderingDeviceDriverMetal::_copy_queue_flush() {
 
 	copy_queue_blit_encoder.get()->endEncoding();
 	copy_queue_blit_encoder.reset();
+	// starfall: waitUntilCompleted() has no limit: a game stood in it for good on 2026-12-26 (gpu_stuck.h)
+	dispatch_semaphore_t done = dispatch_semaphore_create(0);
+	copy_queue_command_buffer.get()->addCompletedHandler([done](MTL::CommandBuffer *p_cb) {
+		if (NS::Error *error = p_cb->error()) {
+			GpuStuck::report_failed("a copy", error->code(), error->localizedDescription()->utf8String());
+		}
+		dispatch_semaphore_signal(done);
+	});
+	const double from = CACurrentMediaTime();
 	copy_queue_command_buffer.get()->commit();
-	copy_queue_command_buffer.get()->waitUntilCompleted();
+	while (dispatch_semaphore_wait(done, dispatch_time(DISPATCH_TIME_NOW, int64_t(GpuStuck::slice_ms()) * 1000000)) != 0) {
+		const double waited = CACurrentMediaTime() - from;
+		if (waited >= GpuStuck::after_s()) {
+			GpuStuck::give_up("a copy's work", waited);
+		}
+	}
+	dispatch_release(done);
 	copy_queue_command_buffer.reset();
 	copy_queue_buffer_offset = 0;
 	copy_queue_rs.get()->removeAllAllocations();

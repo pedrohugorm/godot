@@ -36,6 +36,7 @@
 #include "drivers/metal/pixel_formats.h"
 #include "drivers/metal/rendering_context_driver_metal.h"
 #include "servers/rendering/frame_waits.h"
+#include "servers/rendering/gpu_stuck.h"
 
 #include <QuartzCore/CABase.h>
 
@@ -47,6 +48,12 @@ void RenderingDeviceDriverMetal::FenceEvent::signal(MTL::CommandBuffer *p_cb) {
 	if (p_cb) {
 		value++;
 		p_cb->encodeSignalEvent(event.get(), value);
+		// starfall: a buffer the GPU gave up on may never signal, and the wait for it has no end of its own (fence_wait)
+		p_cb->addCompletedHandler([ended = event, to = value](MTL::CommandBuffer *p_done) {
+			if (p_done->status() == MTL::CommandBufferStatusError && ended->signaledValue() < to) {
+				ended->setSignaledValue(to);
+			}
+		});
 	}
 }
 
@@ -179,7 +186,14 @@ RDD::FenceID RenderingDeviceDriverMetal::fence_create() {
 Error RenderingDeviceDriverMetal::fence_wait(FenceID p_fence) {
 	Fence *fence = (Fence *)(p_fence.id);
 	const double from = CACurrentMediaTime();
-	const Error err = fence->wait(1000);
+	// starfall: until it is done, as Godot's master does; what the frame used is used again after this (gpu_stuck.h)
+	Error err = OK;
+	while ((err = fence->wait(GpuStuck::slice_ms())) == ERR_TIMEOUT) {
+		const double waited = CACurrentMediaTime() - from;
+		if (waited >= GpuStuck::after_s()) {
+			GpuStuck::give_up("a frame's work", waited);
+		}
+	}
 	FrameWaits::note(FrameWaits::FENCE, from, CACurrentMediaTime()); // starfall: servers/rendering/frame_waits.h
 	return err;
 }
