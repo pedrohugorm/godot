@@ -1196,14 +1196,22 @@ void RendererSceneCull::instance_light_set_shadow_cache(RID p_instance, const Pa
 	const int n = p_data.size();
 	int at = 0;
 	auto next = [&]() -> double { return at < n ? d[at++] : 0.0; };
+	// one at a time: a call's arguments have no set order (MSVC evaluates them last to first, Clang first to last)
+	auto next_column = [&]() -> Vector3 {
+		Vector3 v;
+		v.x = next();
+		v.y = next();
+		v.z = next();
+		return v;
+	};
 	light.cascade_count = CLAMP((int)next(), 0, 4);
 	for (int c = 0; c < light.cascade_count; c++) {
 		ShadowCache::Cascade &k = light.cascades[c];
 		k.on = next() != 0.0;
 		{
-			Vector3 x(next(), next(), next());
-			Vector3 y(next(), next(), next());
-			Vector3 z(next(), next(), next());
+			Vector3 x = next_column();
+			Vector3 y = next_column();
+			Vector3 z = next_column();
 			k.has_basis = x.length_squared() > 0.5 && y.length_squared() > 0.5 && z.length_squared() > 0.5;
 			if (k.has_basis) {
 				k.basis = Basis(x, y, z).orthonormalized();
@@ -1216,9 +1224,9 @@ void RendererSceneCull::instance_light_set_shadow_cache(RID p_instance, const Pa
 		k.range = next();
 		k.copy_from = (int)next();
 		for (int m = 0; m < 2; m++) {
-			Vector3 x(next(), next(), next());
-			Vector3 y(next(), next(), next());
-			Vector3 z(next(), next(), next());
+			Vector3 x = next_column();
+			Vector3 y = next_column();
+			Vector3 z = next_column();
 			k.maps[m].basis = Basis(x, y, z);
 			k.maps[m].z_top = next();
 			k.maps[m].range = next();
