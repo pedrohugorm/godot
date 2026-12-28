@@ -55,7 +55,8 @@ private:
 		float max_luminance;
 		float min_luminance;
 		float exposure_adjust;
-		float pad[3];
+		int32_t covers; // starfall: drawn pixels a source texel stands for, on each axis
+		int32_t full_size[2]; // starfall: the drawn pixels
 	};
 
 	struct LuminanceReduce {

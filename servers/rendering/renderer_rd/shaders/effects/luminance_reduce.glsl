@@ -33,9 +33,16 @@ layout(push_constant, std430) uniform Params {
 	float max_luminance;
 	float min_luminance;
 	float exposure_adjust;
-	float pad[3];
+	int covers; // starfall: how many drawn pixels a source texel stands for on each axis (1, 8, 64...)
+	ivec2 full_size; // starfall: the drawn pixels
 }
 params;
+
+// starfall: how many drawn pixels a block of p_covers pixels a side stands for: all of them, or what is left at the right and bottom edges
+float pixels_in(ivec2 p_block, int p_covers) {
+	ivec2 size = clamp(params.full_size - p_block * p_covers, ivec2(0), ivec2(p_covers));
+	return float(size.x) * float(size.y);
+}
 
 void main() {
 	uint t = gl_LocalInvocationID.y * BLOCK_SIZE + gl_LocalInvocationID.x;
@@ -47,7 +54,9 @@ void main() {
 		vec3 v = texelFetch(source_texture, pos, 0).rgb;
 		tmp_data[t] = max(v.r, max(v.g, v.b));
 #else
-		tmp_data[t] = imageLoad(source_luminance, pos).r;
+		// starfall: weighed by its pixels. As much for a last block of a few rows as for a whole one gave those rows up to a third
+		// of the exposure, and another share at each size the view is drawn at.
+		tmp_data[t] = imageLoad(source_luminance, pos).r * pixels_in(pos, params.covers);
 #endif
 	} else {
 		tmp_data[t] = 0.0;
@@ -69,11 +78,8 @@ void main() {
 	} while (size >= 1);
 
 	if (t == 0) {
-		//compute rect size
-		ivec2 rect_size = min(params.source_size - pos, ivec2(BLOCK_SIZE));
-		float avg = tmp_data[0] / float(rect_size.x * rect_size.y);
-		//float avg = tmp_data[0] / float(BLOCK_SIZE*BLOCK_SIZE);
 		pos /= ivec2(BLOCK_SIZE);
+		float avg = tmp_data[0] / pixels_in(pos, params.covers * BLOCK_SIZE);
 #ifdef WRITE_LUMINANCE
 		float prev_lum = texelFetch(prev_luminance, ivec2(0, 0), 0).r; //1 pixel previous exposure
 		avg = clamp(prev_lum + (avg - prev_lum) * params.exposure_adjust, params.min_luminance, params.max_luminance);

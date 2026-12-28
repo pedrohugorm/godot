@@ -212,6 +212,9 @@ void Luminance::luminance_reduction(RID p_source_texture, const Size2i p_source_
 
 		push_constant.source_size[0] = p_source_size.x;
 		push_constant.source_size[1] = p_source_size.y;
+		push_constant.covers = 1;
+		push_constant.full_size[0] = p_source_size.x;
+		push_constant.full_size[1] = p_source_size.y;
 		push_constant.max_luminance = p_max_luminance;
 		push_constant.min_luminance = p_min_luminance;
 		push_constant.exposure_adjust = p_adjust;
@@ -256,6 +259,7 @@ void Luminance::luminance_reduction(RID p_source_texture, const Size2i p_source_
 			// dynamic resolution's drawn part often isn't)
 			push_constant.source_size[0] = MAX((push_constant.source_size[0] + 7) / 8, 1);
 			push_constant.source_size[1] = MAX((push_constant.source_size[1] + 7) / 8, 1);
+			push_constant.covers *= 8;
 		}
 
 		RD::get_singleton()->compute_list_end();
