@@ -111,6 +111,10 @@ public:
 			float			mLinearCastThresholdSq;									///< Maximum allowed squared movement before doing a linear cast (determined by inner radius of shape)
 			float			mMaxPenetration;										///< Maximum allowed penetration (determined by inner radius of shape)
 			ContactSettings	mContactSettings;										///< The contact settings for this contact
+			// Starfall patch: what a stopped body goes on with for the rest of the step (see JobResolveCCDContacts)
+			Vec3			mCarry = Vec3::sZero();									///< Motion over a whole step that this body shares with what it hit
+			bool			mHasCarry = false;										///< If mCarry was decided by a hit
+			bool			mMoved = false;											///< If the position of this body was updated already
 		};
 		atomic<uint32>		mIntegrateVelocityReadIdx { 0 };						///< Next active body index to take when integrating velocities
 		CCDBody *			mCCDBodies = nullptr;									///< List of bodies that need to do continuous collision detection

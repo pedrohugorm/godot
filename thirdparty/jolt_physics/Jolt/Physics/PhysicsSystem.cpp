@@ -1772,6 +1772,16 @@ inline static Vec3 sCalculateBodyMotion(const Body &inBody, float inDeltaTime)
 	return Vec3::sZero();
 }
 
+// Starfall patch: the motion a body has made already in this step when the CCD bodies are cast (a posed body, or one without a linear cast).
+// It stands at the end of its step while the body that is cast stands at the start of its own.
+inline static Vec3 sMotionMade(const Body &inBody, float inDeltaTime)
+{
+	if (inBody.IsStatic() || !inBody.IsRigidBody()
+		|| (inBody.IsDynamic() && inBody.GetMotionProperties()->GetMotionQuality() == EMotionQuality::LinearCast))
+		return Vec3::sZero();
+	return inDeltaTime * inBody.GetLinearVelocity();
+}
+
 // Helper function that finds the CCD body corresponding to a body (if it exists)
 inline static PhysicsUpdateContext::Step::CCDBody *sGetCCDBody(const Body &inBody, PhysicsUpdateContext::Step *inStep)
 {
@@ -1873,7 +1883,10 @@ void PhysicsSystem::JobFindCCDContacts(const PhysicsUpdateContext *ioContext, Ph
 					// Let the extra distance that we can travel along delta_pos be 'dist': mMaxPenetration / dist = cos(angle between normal and delta_pos) = normal . delta_pos / |delta_pos|
 					// <=> dist = mMaxPenetration * |delta_pos| / normal . delta_pos
 					// Converting to a faction: delta_fraction = dist / |delta_pos| = mLinearCastTreshold / normal . delta_pos
-					float denominator = normal.Dot(mCCDBody.mDeltaPosition);
+					// Starfall patch: delta_pos is the motion against body 2, as the cast was. With body 1's motion in the world, two bodies
+					// resting on each other while both go fast were a new hit at fraction 0 in every step.
+					const Body &met = mBodyManager.GetBody(inResult.mBodyID2);
+					float denominator = normal.Dot(mCCDBody.mDeltaPosition - sCalculateBodyMotion(met, mDeltaTime) - sMotionMade(met, mDeltaTime));
 					if (denominator > mCCDBody.mMaxPenetration) // Avoid dividing by zero, if extra hit fraction > 1 there's also no point in continuing
 					{
 						float fraction_plus_slop = fraction + mCCDBody.mMaxPenetration / denominator;
@@ -1945,7 +1958,8 @@ void PhysicsSystem::JobFindCCDContacts(const PhysicsUpdateContext *ioContext, Ph
 							mResult = inResult;
 
 							// Result was assuming body 2 is not moving, but it is, so we need to correct for it
-							Vec3 movement2 = fraction * sCalculateBodyMotion(body2, mDeltaTime);
+							// (Starfall patch: or it was at the end of its step, and at the hit it was the rest of the step behind that)
+							Vec3 movement2 = fraction * sCalculateBodyMotion(body2, mDeltaTime) - (1.0f - fraction) * sMotionMade(body2, mDeltaTime);
 							if (!movement2.IsNearZero())
 							{
 								mResult.mContactPointOn1 += movement2;
@@ -2023,7 +2037,12 @@ void PhysicsSystem::JobFindCCDContacts(const PhysicsUpdateContext *ioContext, Ph
 					return;
 
 				// Get relative movement of these two bodies
-				Vec3 direction = mShapeCast.mDirection - sCalculateBodyMotion(body2, mDeltaTime);
+				// Starfall patch: also for a body that has made its step already (a posed one, or one without a linear cast). It is at the end of its
+				// step and body 1 at the start of its own: two that fly together were cast at each other over the way both go. The cast
+				// starts where body 1 is against body 2 at the step's start, and goes by the motion between them.
+				Vec3 made = sMotionMade(body2, mDeltaTime);
+				Vec3 direction = mShapeCast.mDirection - sCalculateBodyMotion(body2, mDeltaTime) - made;
+				RMat44 cast_start = mShapeCast.mCenterOfMassStart.PostTranslated(made);
 
 				// Test if the remaining movement is less than our movement threshold
 				if (direction.LengthSq() < mCCDBody.mLinearCastThresholdSq)
@@ -2033,7 +2052,7 @@ void PhysicsSystem::JobFindCCDContacts(const PhysicsUpdateContext *ioContext, Ph
 				AABox bounds = body2.GetWorldSpaceBounds();
 				bounds.mMin -= mBody1Extent;
 				bounds.mMax += mBody1Extent;
-				float hit_fraction = RayAABox(Vec3(mShapeCast.mCenterOfMassStart.GetTranslation()), RayInvDirection(direction), bounds.mMin, bounds.mMax);
+				float hit_fraction = RayAABox(Vec3(cast_start.GetTranslation()), RayInvDirection(direction), bounds.mMin, bounds.mMax);
 				if (hit_fraction > GetPositiveEarlyOutFraction()) // If early out fraction <= 0, we have the possibility of finding a deeper hit so we need to clamp the early out fraction
 					return;
 
@@ -2049,7 +2068,9 @@ void PhysicsSystem::JobFindCCDContacts(const PhysicsUpdateContext *ioContext, Ph
 				mShapeCastSettings.mActiveEdgeMovementDirection = direction;
 
 				// Do narrow phase collision check
-				RShapeCast relative_cast(mShapeCast.mShape, mShapeCast.mScale, mShapeCast.mCenterOfMassStart, direction, mShapeCast.mShapeWorldBounds);
+				AABox cast_bounds = mShapeCast.mShapeWorldBounds;
+				cast_bounds.Translate(made);
+				RShapeCast relative_cast(mShapeCast.mShape, mShapeCast.mScale, cast_start, direction, cast_bounds);
 				body2.GetTransformedShape().CastShape(relative_cast, mShapeCastSettings, mShapeCast.mCenterOfMassStart.GetTranslation(), mCollector, mShapeFilter.GetFilter());
 
 				// Update early out fraction based on narrow phase collector
@@ -2193,9 +2214,65 @@ void PhysicsSystem::JobResolveCCDContacts(PhysicsUpdateContext *ioContext, Physi
 
 		for (uint i = 0; i < num_ccd_bodies; ++i)
 		{
-			const CCDBody *ccd_body = sorted_ccd_bodies[i];
+			CCDBody *ccd_body = sorted_ccd_bodies[i];
 			Body &body1 = mBodyManager.GetBody(ccd_body->mBodyID1);
 			MotionProperties *body_mp = body1.GetMotionProperties();
+
+			// Starfall patch: if a body can go on for the rest of the step without a cast. Not where something that stands still is near its
+			// way: there it stops at the hit, as it always did. Measured from the positions: bounds are floats, kilometres wide far out.
+			auto carry_is_free = [this](const CCDBody *inBody, Vec3Arg inCarry)
+			{
+				const Body &body = mBodyManager.GetBody(inBody->mBodyID1);
+				RVec3 start = body.GetCenterOfMassPosition();
+				if (inBody->mMoved)
+					return true;
+				start += inBody->mFractionPlusSlop * inBody->mDeltaPosition;
+				Vec3 way = (1.0f - inBody->mFractionPlusSlop) * inCarry;
+				float way_sq = way.LengthSq();
+				auto radius = [](const Body &inOf) { AABox b = inOf.GetShape()->GetLocalBounds(); return b.GetCenter().Length() + b.GetExtent().Length(); };
+
+				class StandingCollector : public CastShapeBodyCollector
+				{
+				public:
+					virtual void		AddHit(const BroadPhaseCastResult &inResult) override
+					{
+						const Body &other = mManager->GetBody(inResult.mBodyID);
+						if (!other.IsStatic() || other.IsSensor())
+							return;
+						Vec3 to = Vec3(other.GetCenterOfMassPosition() - mStart);
+						float along = mWaySq > 0.0f? Clamp(to.Dot(mWay) / mWaySq, 0.0f, 1.0f) : 0.0f;
+						AABox b = other.GetShape()->GetLocalBounds();
+						if ((to - along * mWay).LengthSq() < Square(mRadius + b.GetCenter().Length() + b.GetExtent().Length()))
+						{
+							mFree = false;
+							ForceEarlyOut();
+						}
+					}
+
+					const BodyManager *	mManager;
+					RVec3				mStart;
+					Vec3				mWay;
+					float				mWaySq;
+					float				mRadius;
+					bool				mFree = true;
+				};
+				StandingCollector collector;
+				collector.mManager = &mBodyManager;
+				collector.mStart = start;
+				collector.mWay = way;
+				collector.mWaySq = way_sq;
+				collector.mRadius = radius(body);
+
+				// (the box covers the part up to the hit as well, so that it holds the start of the way)
+				AABox box = body.GetWorldSpaceBounds();
+				AABox at_hit = box;
+				at_hit.Translate(inBody->mFractionPlusSlop * inBody->mDeltaPosition);
+				box.Encapsulate(at_hit);
+				DefaultBroadPhaseLayerFilter broadphase_layer_filter = GetDefaultBroadPhaseLayerFilter(body.GetObjectLayer());
+				DefaultObjectLayerFilter object_layer_filter = GetDefaultLayerFilter(body.GetObjectLayer());
+				mBroadPhase->CastAABoxNoLock({ box, way }, collector, broadphase_layer_filter, object_layer_filter);
+				return collector.mFree;
+			};
 
 			// If there was a hit
 			if (!ccd_body->mBodyID2.IsInvalid())
@@ -2215,9 +2292,41 @@ void PhysicsSystem::JobResolveCCDContacts(PhysicsUpdateContext *ioContext, Physi
 						// This means that at this point we have triggered a contact point add/persist for our further hit by accident for the other body.
 						// We accept this as calling the contact point callbacks here would require persisting the manifolds up to this point and doing the callbacks single threaded.
 						ccd_body2->mBodyID2 = BodyID();
-						ccd_body2->mFractionPlusSlop = ccd_body->mFraction;
+						// Starfall patch: both stop at the same moment (was body 1's fraction without its slop: of two that go 27 m a step
+						// and near each other by centimetres, one then went metres into the other), and never later than an earlier hit
+						ccd_body->mFractionPlusSlop = min(ccd_body->mFractionPlusSlop, ccd_body2->mFractionPlusSlop);
+						ccd_body2->mFractionPlusSlop = ccd_body->mFractionPlusSlop;
 					}
+
+					// Starfall patch: the rest of the step isn't lost. A time of impact stops both bodies where they are in the world; when
+					// they fly together at kilometres a second, everything round them went on without them. They go on with the motion they
+					// have in common (their centre of mass's, which the hit doesn't change), so neither moves against the other. Box2D
+					// (b2Island::SolveTOI) and PhysX (PxsRigidBody::advanceToToi) spend the rest of the step on the new velocities. Against a
+					// body that stands still there is no motion in common and nothing changes.
+					if (ccd_body2->mHasCarry)
+						ccd_body->mCarry = ccd_body2->mCarry;
+					else
+					{
+						float inv_m1 = ccd_body->mContactSettings.mInvMassScale1 * body_mp->GetInverseMass();
+						float inv_m2 = ccd_body->mContactSettings.mInvMassScale2 * body2.GetMotionProperties()->GetInverseMass();
+						float sum = inv_m1 + inv_m2;
+						Vec3 carry = sum > 0.0f? (inv_m2 * ccd_body->mDeltaPosition + inv_m1 * ccd_body2->mDeltaPosition) / sum : ccd_body2->mDeltaPosition;
+						if (carry_is_free(ccd_body, carry) && carry_is_free(ccd_body2, carry))
+							ccd_body->mCarry = carry;
+						ccd_body2->mCarry = ccd_body->mCarry;
+						ccd_body2->mHasCarry = true;
+					}
+					if (!ccd_body->mHasCarry && !carry_is_free(ccd_body, ccd_body->mCarry))
+						ccd_body->mCarry = Vec3::sZero();
 				}
+				else if (!ccd_body->mHasCarry)
+				{
+					// Starfall patch: with a body that has made its step, the rest of the step goes with that body
+					Vec3 made = sMotionMade(body2, ioContext->mStepDeltaTime);
+					if (!made.IsNearZero() && carry_is_free(ccd_body, made))
+						ccd_body->mCarry = made;
+				}
+				ccd_body->mHasCarry = true;
 
 				// If the other body moved less than us before hitting something, we're not colliding with it so we again have triggered contact point add/persist callbacks by accident.
 				// We'll just move to the collision position anyway (as that's the last position we know is good), but we won't do any collision response.
@@ -2235,7 +2344,13 @@ void PhysicsSystem::JobResolveCCDContacts(PhysicsUpdateContext *ioContext, Physi
 					if (body2.IsRigidBody())
 					{
 						// Calculate contact point velocity for body 2
+						// (Starfall patch: from where body 2 is at the hit, as the contact point is. From where it started the step, the arm was off
+						// by its motion, and a touch between two fast bodies threw one into a spin.)
 						Vec3 r2 = Vec3(ccd_body->mContactPointOn2 - body2.GetCenterOfMassPosition());
+						if (ccd_body2 != nullptr && !ccd_body2->mMoved)
+							r2 -= ccd_body->mFraction * ccd_body2->mDeltaPosition;
+						else if (ccd_body2 == nullptr)
+							r2 += (1.0f - ccd_body->mFraction) * sMotionMade(body2, ioContext->mStepDeltaTime);
 						Vec3 v2 = body2.GetPointVelocityCOM(r2);
 
 						// Calculate relative contact velocity
@@ -2388,7 +2503,8 @@ void PhysicsSystem::JobResolveCCDContacts(PhysicsUpdateContext *ioContext, Physi
 			}
 
 			// Update body position
-			body1.AddPositionStep(ccd_body->mDeltaPosition * ccd_body->mFractionPlusSlop);
+			body1.AddPositionStep(ccd_body->mDeltaPosition * ccd_body->mFractionPlusSlop + ccd_body->mCarry * (1.0f - ccd_body->mFractionPlusSlop));
+			ccd_body->mMoved = true;
 
 			// If the body was activated due to an earlier CCD step it will have an index in the active
 			// body list that it higher than the highest one we processed during FindCollisions
