@@ -296,9 +296,39 @@ void CompoundShape::sCastCompoundVsShape(const ShapeCast &inShapeCast, const Sha
 	// Determine amount of bits for sub shape
 	uint sub_shape_bits = compound->GetSubShapeIDBits();
 
-	// Recurse to sub shapes
-	for (int i = 0; i < n; ++i)
+	// Starfall patch: only the sub shapes that can meet inShape on the way are cast. Two compounds are cast by finding each
+	// sub shape of the second that the whole box of the first can meet, and casting every sub shape of the first at it: a
+	// ship of 5,501 hulls hovering over by one of 250 was up to 1.4 million convex casts a step. The box inShape sweeps
+	// through as seen from the compound (backwards along the cast) finds them in the compound's own tree.
+	constexpr int cMaxNear = 512;
+	constexpr int cFewSubShapes = 8;
+	constexpr float cNearMargin = 0.01f;
+	uint near_shapes[cMaxNear];
+	bool only_near = false;
+	int num = n;
+	if (n > cFewSubShapes && inShapeCast.mScale == Vec3::sOne())
 	{
+		AABox swept = inShape->GetLocalBounds().Scaled(inScale);
+		if (swept.IsValid())
+		{
+			AABox end = swept;
+			end.Translate(-inShapeCast.mDirection);
+			swept.Encapsulate(end);
+			swept.ExpandBy(Vec3::sReplicate(cNearMargin));
+			int num_near = compound->GetIntersectingSubShapes(swept.Transformed(inShapeCast.mCenterOfMassStart.InversedRotationTranslation()), near_shapes, cMaxNear);
+			// (a full buffer may have left some out: then all are cast)
+			if (num_near < cMaxNear)
+			{
+				only_near = true;
+				num = num_near;
+			}
+		}
+	}
+
+	// Recurse to sub shapes
+	for (int k = 0; k < num; ++k)
+	{
+		const int i = only_near ? (int)near_shapes[k] : k;
 		const SubShape &shape = compound->mSubShapes[i];
 
 		// Create ID for sub shape
