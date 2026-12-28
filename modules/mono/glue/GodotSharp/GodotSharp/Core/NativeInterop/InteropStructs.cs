@@ -506,8 +506,8 @@ namespace Godot.NativeInterop
             public static unsafe explicit operator godot_variant(movable value)
                 => *(godot_variant*)Unsafe.AsPointer(ref value);
 
-            public unsafe ref godot_variant DangerousSelfRef =>
-                ref CustomUnsafe.AsRef((godot_variant*)Unsafe.AsPointer(ref this));
+            // A copy: this struct is a field of a managed object, which the GC can move.
+            public readonly godot_variant DangerousSelfRef => (godot_variant)this;
         }
     }
 
@@ -610,8 +610,8 @@ namespace Godot.NativeInterop
             public static unsafe explicit operator godot_string_name(movable value)
                 => *(godot_string_name*)Unsafe.AsPointer(ref value);
 
-            public unsafe ref godot_string_name DangerousSelfRef =>
-                ref CustomUnsafe.AsRef((godot_string_name*)Unsafe.AsPointer(ref this));
+            // A copy: this struct is a field of a managed object, which the GC can move.
+            public readonly godot_string_name DangerousSelfRef => (godot_string_name)this;
         }
     }
 
@@ -658,8 +658,8 @@ namespace Godot.NativeInterop
             public static unsafe explicit operator godot_node_path(movable value)
                 => *(godot_node_path*)Unsafe.AsPointer(ref value);
 
-            public unsafe ref godot_node_path DangerousSelfRef =>
-                ref CustomUnsafe.AsRef((godot_node_path*)Unsafe.AsPointer(ref this));
+            // A copy: this struct is a field of a managed object, which the GC can move.
+            public readonly godot_node_path DangerousSelfRef => (godot_node_path)this;
         }
     }
 
@@ -823,8 +823,8 @@ namespace Godot.NativeInterop
             public static unsafe explicit operator godot_array(movable value)
                 => *(godot_array*)Unsafe.AsPointer(ref value);
 
-            public unsafe ref godot_array DangerousSelfRef =>
-                ref CustomUnsafe.AsRef((godot_array*)Unsafe.AsPointer(ref this));
+            // A copy: this struct is a field of a managed object, which the GC can move.
+            public readonly godot_array DangerousSelfRef => (godot_array)this;
         }
     }
 
@@ -892,8 +892,8 @@ namespace Godot.NativeInterop
             public static unsafe explicit operator godot_dictionary(movable value)
                 => *(godot_dictionary*)Unsafe.AsPointer(ref value);
 
-            public unsafe ref godot_dictionary DangerousSelfRef =>
-                ref CustomUnsafe.AsRef((godot_dictionary*)Unsafe.AsPointer(ref this));
+            // A copy: this struct is a field of a managed object, which the GC can move.
+            public readonly godot_dictionary DangerousSelfRef => (godot_dictionary)this;
         }
     }
 

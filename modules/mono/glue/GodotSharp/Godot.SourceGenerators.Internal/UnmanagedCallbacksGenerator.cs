@@ -105,6 +105,7 @@ internal class GenerateUnmanagedCallbacksAttribute : Attribute
         var methodSource = new StringBuilder();
         var methodCallArguments = new StringBuilder();
         var methodSourceAfterCall = new StringBuilder();
+        var pinnedSource = new StringBuilder();
 
         source.Append(
             @"using System;
@@ -155,6 +156,7 @@ using Godot.NativeInterop;
             methodSource.Clear();
             methodCallArguments.Clear();
             methodSourceAfterCall.Clear();
+            pinnedSource.Clear();
 
             source.Append("    [global::System.Runtime.CompilerServices.MethodImpl(global::System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]\n");
             source.Append($"    {SyntaxFacts.GetText(callback.DeclaredAccessibility)} ");
@@ -189,8 +191,7 @@ using Godot.NativeInterop;
                 {
                     if (IsGodotInteropStruct(parameter.Type))
                     {
-                        methodSource.Append("        ");
-                        AppendCustomUnsafeAsPointer(methodSource, parameter, out string varName);
+                        AppendPinnedPointer(pinnedSource, parameter, out string varName);
                         methodCallArguments.Append(varName);
                     }
                     else if (parameter.Type.IsValueType)
@@ -229,6 +230,16 @@ using Godot.NativeInterop;
             source.Append("    {\n");
 
             source.Append(methodSource);
+
+            // The struct may be a field of an object on the managed heap, which the GC can move
+            // during the native call: it stays where it is until the call returns.
+            bool pins = pinnedSource.Length != 0;
+            if (pins)
+            {
+                source.Append(pinnedSource);
+                source.Append("        {\n");
+            }
+
             source.Append("        ");
 
             if (!callback.ReturnsVoid)
@@ -250,6 +261,9 @@ using Godot.NativeInterop;
                 if (!callback.ReturnsVoid)
                     source.Append("        return ret;\n");
             }
+
+            if (pins)
+                source.Append("        }\n");
 
             source.Append("    }\n\n");
         }
@@ -411,28 +425,14 @@ using Godot.NativeInterop;
         source.Append('*');
     }
 
-    private static void AppendCustomUnsafeAsPointer(StringBuilder source, IParameterSymbol parameter,
+    private static void AppendPinnedPointer(StringBuilder source, IParameterSymbol parameter,
         out string varName)
     {
         varName = $"{parameter.Name}_ptr";
 
+        source.Append("        fixed (");
         AppendPointerType(source, parameter.Type);
-        source.Append(' ');
-        source.Append(varName);
-        source.Append(" = ");
-
-        source.Append('(');
-        AppendPointerType(source, parameter.Type);
-        source.Append(')');
-
-        if (parameter.RefKind == RefKind.In)
-            source.Append("CustomUnsafe.ReadOnlyRefAsPointer(in ");
-        else
-            source.Append("CustomUnsafe.AsPointer(ref ");
-
-        source.Append(parameter.Name);
-
-        source.Append(");\n");
+        source.Append($" {varName} = &{parameter.Name})\n");
     }
 
     private static void AppendCopyToStackAndGetPointer(StringBuilder source, IParameterSymbol parameter,

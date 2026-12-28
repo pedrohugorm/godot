@@ -65,7 +65,9 @@ namespace Godot
         public void Dispose(bool disposing)
         {
             // Always dispose `NativeValue` even if disposing is true
-            NativeValue.DangerousSelfRef.Dispose();
+            var self = (godot_node_path)NativeValue;
+            NativeValue = default;
+            self.Dispose();
 
             GC.KeepAlive(this); // Don't collect during manual dispose call.
 

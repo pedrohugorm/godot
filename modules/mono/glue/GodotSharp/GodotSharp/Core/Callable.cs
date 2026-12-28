@@ -105,9 +105,11 @@ namespace Godot
                 stackalloc IntPtr[VarArgsSpanThreshold] :
                 new IntPtr[argc];
 
-            fixed (godot_variant* varargs = &MemoryMarshal.GetReference(argsStoreSpan).DangerousSelfRef)
+            fixed (godot_variant.movable* argsStorePtr = &MemoryMarshal.GetReference(argsStoreSpan))
             fixed (IntPtr* argsPtr = &MemoryMarshal.GetReference(argsSpan))
             {
+                var varargs = (godot_variant*)argsStorePtr;
+
                 for (int i = 0; i < argc; i++)
                 {
                     varargs[i] = (godot_variant)args[i].NativeVar;
@@ -151,9 +153,11 @@ namespace Godot
                 stackalloc IntPtr[VarArgsSpanThreshold] :
                 new IntPtr[argc];
 
-            fixed (godot_variant* varargs = &MemoryMarshal.GetReference(argsStoreSpan).DangerousSelfRef)
+            fixed (godot_variant.movable* argsStorePtr = &MemoryMarshal.GetReference(argsStoreSpan))
             fixed (IntPtr* argsPtr = &MemoryMarshal.GetReference(argsSpan))
             {
+                var varargs = (godot_variant*)argsStorePtr;
+
                 for (int i = 0; i < argc; i++)
                 {
                     varargs[i] = (godot_variant)args[i].NativeVar;
