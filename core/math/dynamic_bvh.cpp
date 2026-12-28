@@ -366,7 +366,9 @@ bool DynamicBVH::update(const ID &p_id, const AABB &p_box) {
 	volume.min = p_box.position;
 	volume.max = p_box.position + p_box.size;
 
-	if (leaf->volume.min.is_equal_approx(volume.min) && leaf->volume.max.is_equal_approx(volume.max)) {
+	// starfall: the very same box, not one like it. is_equal_approx allows 0.00001 of the coordinate itself: 908 km at
+	// 9.08e10 m, so what moved there kept the box it was first put in with, and no search found it once it had left that.
+	if (leaf->volume.min == volume.min && leaf->volume.max == volume.max) {
 		// noop
 		return false;
 	}
