@@ -173,6 +173,12 @@ void RendererSceneCull::occluder_set_mesh(RID p_occluder, const PackedVector3Arr
 
 /* SCENARIO API */
 
+// starfall: whether what is on these layers is drawn into a light's shadow map, as _light_instance_update_shadow asks it.
+// A light is paired with all it lights (its cull mask), and was told to draw its map again by any of it that moved, cast into it or not.
+static _FORCE_INLINE_ bool _casts_into(const RendererSceneCull::Instance *p_light, uint32_t p_layer_mask) {
+	return (RSG::light_storage->light_get_shadow_caster_mask(p_light->base) & p_layer_mask) != 0;
+}
+
 void RendererSceneCull::_instance_pair(Instance *p_A, Instance *p_B) {
 	RendererSceneCull *self = (RendererSceneCull *)singleton;
 	Instance *A = p_A;
@@ -195,7 +201,7 @@ void RendererSceneCull::_instance_pair(Instance *p_A, Instance *p_B) {
 		geom->lights.insert(B);
 		light->geometries.insert(A);
 
-		if (geom->can_cast_shadows) {
+		if (geom->can_cast_shadows && _casts_into(B, A->layer_mask)) {
 			light->make_shadow_dirty();
 		}
 
@@ -320,7 +326,7 @@ void RendererSceneCull::_instance_unpair(Instance *p_A, Instance *p_B) {
 		geom->lights.erase(B);
 		light->geometries.erase(A);
 
-		if (geom->can_cast_shadows) {
+		if (geom->can_cast_shadows && _casts_into(B, A->layer_mask)) {
 			light->make_shadow_dirty();
 		}
 
@@ -936,6 +942,7 @@ void RendererSceneCull::instance_set_layer_mask(RID p_instance, uint32_t p_mask)
 		singleton->_instance_queue_update(instance, false, false);
 	}
 
+	const uint32_t was_or_is = instance->layer_mask | p_mask;
 	instance->layer_mask = p_mask;
 	if (instance->scenario && instance->array_index >= 0) {
 		instance->scenario->instance_data[instance->array_index].layer_mask = p_mask;
@@ -948,6 +955,9 @@ void RendererSceneCull::instance_set_layer_mask(RID p_instance, uint32_t p_mask)
 
 		if (geom->can_cast_shadows) {
 			for (HashSet<RendererSceneCull::Instance *>::Iterator I = geom->lights.begin(); I != geom->lights.end(); ++I) {
+				if (!_casts_into(*I, was_or_is)) {
+					continue;
+				}
 				InstanceLightData *light = static_cast<InstanceLightData *>((*I)->base_data);
 				light->make_shadow_dirty();
 			}
@@ -1794,6 +1804,9 @@ void RendererSceneCull::_update_instance(Instance *p_instance) const {
 
 		if (geom->can_cast_shadows) {
 			for (const Instance *E : geom->lights) {
+				if (!_casts_into(E, p_instance->layer_mask)) {
+					continue;
+				}
 				InstanceLightData *light = static_cast<InstanceLightData *>(E->base_data);
 				light->make_shadow_dirty();
 			}
@@ -4518,6 +4531,9 @@ void RendererSceneCull::_update_dirty_instance(Instance *p_instance) const {
 			if (can_cast_shadows != geom->can_cast_shadows) {
 				//ability to cast shadows change, let lights now
 				for (const Instance *E : geom->lights) {
+					if (!_casts_into(E, p_instance->layer_mask)) {
+						continue;
+					}
 					InstanceLightData *light = static_cast<InstanceLightData *>(E->base_data);
 					light->make_shadow_dirty();
 				}
