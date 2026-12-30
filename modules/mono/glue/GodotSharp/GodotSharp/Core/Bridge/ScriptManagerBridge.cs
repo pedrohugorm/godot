@@ -94,9 +94,12 @@ namespace Godot.Bridge
         {
             try
             {
-                using var stringName = StringName.CreateTakingOwnershipOfDisposableValue(
-                    NativeFuncs.godotsharp_string_name_new_copy(CustomUnsafe.AsRef(nativeTypeName)));
-                string nativeTypeNameStr = stringName.ToString();
+                // starfall (0069): read straight from the engine's name, with no StringName made for it. The screen passes
+                // ask for a few wrappers each, every frame.
+                NativeFuncs.godotsharp_string_name_as_string(out godot_string dest, CustomUnsafe.AsRef(nativeTypeName));
+                string nativeTypeNameStr;
+                using (dest)
+                    nativeTypeNameStr = Marshaling.ConvertStringToManaged(dest);
 
                 var instance = Constructors.Invoke(nativeTypeNameStr, godotObject);
 

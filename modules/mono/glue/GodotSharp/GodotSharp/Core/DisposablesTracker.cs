@@ -49,6 +49,8 @@ namespace Godot
                     self.Dispose();
             }
 
+            StringName.LetGo(); // starfall (0069)
+
             foreach (WeakReference<IDisposable> item in OtherInstances.Keys)
             {
                 if (item.TryGetTarget(out IDisposable? self))
