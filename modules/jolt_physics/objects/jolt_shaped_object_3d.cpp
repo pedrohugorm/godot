@@ -30,6 +30,8 @@
 
 #include "jolt_shaped_object_3d.h"
 
+#include "../jolt_physics_server_3d.h"
+#include "../jolt_shape_build.h"
 #include "../misc/jolt_math_funcs.h"
 #include "../misc/jolt_type_conversions.h"
 #include "../shapes/jolt_shape_3d.h"
@@ -500,6 +502,29 @@ void JoltShapedObject3D::commit_shapes(bool p_optimize_compound) {
 	_shapes_committed();
 }
 
+bool JoltShapedObject3D::take_set(const JoltPhysicsServer3D *p_server, const JoltShapeSet &p_set) {
+	if (in_space() || !shapes.is_empty()) {
+		return false;
+	}
+	shapes.reserve(p_set.entries.size());
+	for (const JoltShapeSet::Entry &entry : p_set.entries) {
+		JoltShape3D *shape = p_server->get_shape(entry.rid);
+		if (shape == nullptr) {
+			shapes.clear();
+			return false;
+		}
+		shapes.push_back(JoltShapeInstance3D(this, shape, entry.jolt_ref, entry.id, entry.disabled, entry.moving));
+	}
+	outer_from = p_set.outer_from;
+	fixed_compound = p_set.fixed_compound;
+	outer_compound = p_set.outer_compound;
+	keep_fixed = true;
+	_shapes_changed();
+	keep_fixed = false;
+	fixed_dirty = false;
+	return true;
+}
+
 void JoltShapedObject3D::add_shape(JoltShape3D *p_shape, Transform3D p_transform, bool p_disabled) {
 	JOLT_ENSURE_SCALE_NOT_ZERO(p_transform, vformat("An invalid transform was passed when adding shape at index %d to physics body '%s'.", shapes.size(), to_string()));
 
@@ -642,5 +667,8 @@ void JoltShapedObject3D::set_shape_disabled(int p_index, bool p_disabled) {
 		shape.enable();
 	}
 
+	// starfall: a moving shape is in no kept compound
+	keep_fixed = shape.is_moving();
 	_shapes_changed();
+	keep_fixed = false;
 }

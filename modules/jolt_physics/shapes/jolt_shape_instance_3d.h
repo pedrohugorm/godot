@@ -36,6 +36,8 @@
 
 #include <Jolt/Physics/Collision/Shape/Shape.h>
 
+#include <atomic>
+
 class JoltShapedObject3D;
 class JoltShape3D;
 
@@ -59,7 +61,7 @@ class JoltShapeInstance3D {
 		operator JoltShape3D *() const { return shape; }
 	};
 
-	inline static uint32_t next_id = 1;
+	inline static std::atomic<uint32_t> next_id = 1; // starfall: sets are made on workers (JoltShapeBuild)
 
 	Transform3D transform;
 	Vector3 scale;
@@ -74,6 +76,10 @@ class JoltShapeInstance3D {
 public:
 	JoltShapeInstance3D() = default;
 	JoltShapeInstance3D(JoltShapedObject3D *p_parent, JoltShape3D *p_shape, const Transform3D &p_transform = Transform3D(), const Vector3 &p_scale = Vector3(1.0f, 1.0f, 1.0f), bool p_disabled = false);
+
+	// starfall: a shape of a set (JoltShapeBuild), built already and by its id there
+	JoltShapeInstance3D(JoltShapedObject3D *p_parent, JoltShape3D *p_shape, const JPH::ShapeRefC &p_jolt_ref, uint32_t p_id, bool p_disabled, bool p_moving);
+	static uint32_t take_id() { return next_id++; }
 
 	uint32_t get_id() const { return id; }
 

@@ -39,6 +39,9 @@
 #include <Jolt/Physics/Body/Body.h>
 #include <Jolt/Physics/Body/BodyCreationSettings.h>
 
+class JoltPhysicsServer3D;
+class JoltShapeSet;
+
 class JoltShapedObject3D : public JoltObject3D {
 	friend class JoltShape3D;
 
@@ -117,6 +120,9 @@ public:
 
 	const JPH::Shape *get_jolt_shape() const { return jolt_shape; }
 	const JPH::Shape *get_previous_jolt_shape() const { return previous_jolt_shape; }
+
+	// starfall: a set's shapes and compounds (JoltShapeBuild::put_on)
+	bool take_set(const JoltPhysicsServer3D *p_server, const JoltShapeSet &p_set);
 
 	void add_shape(JoltShape3D *p_shape, Transform3D p_transform, bool p_disabled);
 	void remove_shape(const JoltShape3D *p_shape);

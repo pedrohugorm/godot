@@ -71,6 +71,15 @@ JoltShapeInstance3D::JoltShapeInstance3D(JoltShapedObject3D *p_parent, JoltShape
 		disabled(p_disabled) {
 }
 
+JoltShapeInstance3D::JoltShapeInstance3D(JoltShapedObject3D *p_parent, JoltShape3D *p_shape, const JPH::ShapeRefC &p_jolt_ref, uint32_t p_id, bool p_disabled, bool p_moving) :
+		scale(1, 1, 1),
+		shape(p_parent, p_shape),
+		jolt_ref(p_jolt_ref),
+		id(p_id),
+		disabled(p_disabled),
+		moving(p_moving) {
+}
+
 AABB JoltShapeInstance3D::get_aabb() const {
 	return get_transform_scaled().xform(shape->get_aabb());
 }

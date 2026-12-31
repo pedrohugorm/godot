@@ -222,7 +222,11 @@ JPH::MassProperties JoltBody3D::_calculate_mass_properties(const JPH::Shape &p_s
 	const bool calculate_mass = mass <= 0;
 	const bool calculate_inertia = inertia.x <= 0 || inertia.y <= 0 || inertia.z <= 0;
 
-	JPH::MassProperties mass_properties = p_shape.GetMassProperties();
+	// starfall: a body told both is not asked its shapes for them (8,000 of a ship's, each time a mass, an inertia or a shape is set)
+	JPH::MassProperties mass_properties;
+	if (calculate_mass || calculate_inertia) {
+		mass_properties = p_shape.GetMassProperties();
+	}
 
 	if (calculate_mass && calculate_inertia) {
 		// Use the mass properties calculated by the shape
